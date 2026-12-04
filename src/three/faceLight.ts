@@ -122,38 +122,38 @@ export function setFaceLightFromConfig(lighting: SceneLightingConfig) {
   const shRgb = lighting.shadowTintRgb ?? [0.96, 0.94, 1.05];
   const hiRgb = lighting.highlightTintRgb ?? [1.02, 1.0, 0.98];
 
-  // Keep faces bright/clean while picking up gentle warm/cool directional tint
-  const litR = Math.min(1.06, Math.max(0.76, (0.72 + sunC.r * 0.34) * hiRgb[0]));
-  const litG = Math.min(1.06, Math.max(0.74, (0.72 + sunC.g * 0.34) * hiRgb[1]));
-  const litB = Math.min(1.06, Math.max(0.76, (0.72 + sunC.b * 0.34) * hiRgb[2]));
-
+  // Rick's Clips crisp directional half-lit shading: warm luminous key side vs cool violet/warm-brown shadow side
   const isDark =
     lighting.presetId === 'night_dark' || lighting.presetId === 'evening_dusk';
-  const rimBase = isDark ? 0.68 : 0.72;
-  const castBase = isDark ? 0.66 : 0.76;
-  const castRimBase = isDark ? 0.54 : 0.62;
+  const litR = Math.min(1.10, Math.max(0.84, (isDark ? 0.90 : 0.78) + sunC.r * 0.28) * hiRgb[0]);
+  const litG = Math.min(1.06, Math.max(0.80, (isDark ? 0.84 : 0.78) + sunC.g * 0.26) * hiRgb[1]);
+  const litB = Math.min(1.08, Math.max(0.76, (isDark ? 0.80 : 0.74) + sunC.b * 0.26) * hiRgb[2]);
+
+  const rimBase = isDark ? 0.54 : 0.68;
+  const castBase = isDark ? 0.56 : 0.72;
+  const castRimBase = isDark ? 0.44 : 0.58;
 
   FACE_U.fLitMul.value.set(litR, litG, litB);
   FACE_U.fRimMul.value.set(
-    rimBase * shRgb[0],
-    rimBase * 0.94 * shRgb[1],
-    rimBase * 0.98 * shRgb[2],
+    rimBase * shRgb[0] * (isDark ? 0.92 : 1.0),
+    rimBase * 0.90 * shRgb[1],
+    rimBase * (isDark ? 1.18 : 0.98) * shRgb[2],
   );
   FACE_U.fCastMul.value.set(
     castBase * shRgb[0],
-    castBase * 0.94 * shRgb[1],
-    castBase * 0.98 * shRgb[2],
+    castBase * 0.92 * shRgb[1],
+    castBase * (isDark ? 1.14 : 0.98) * shRgb[2],
   );
   FACE_U.fCastRimMul.value.set(
     castRimBase * shRgb[0],
-    castRimBase * 0.92 * shRgb[1],
-    castRimBase * 0.98 * shRgb[2],
+    castRimBase * 0.88 * shRgb[1],
+    castRimBase * (isDark ? 1.16 : 0.98) * shRgb[2],
   );
-  FACE_U.fShape.value.set(-0.68, 0.52, 0.48, 0.45);
+  FACE_U.fShape.value.set(isDark ? -0.45 : -0.58, isDark ? 0.36 : 0.48, 0.44, 0.45);
   FACE_U.fCastK.value = Math.max(0.25, Math.min(1.0, lighting.shadowStrength));
-  FACE_U.fChinK.value = 0.72;
-  FACE_U.fFormK.value = 0.66;
-  FACE_U.fDirK.value = 0.74;
+  FACE_U.fChinK.value = 0.74;
+  FACE_U.fFormK.value = isDark ? 0.74 : 0.68;
+  FACE_U.fDirK.value = isDark ? 0.84 : 0.76;
   FACE_U.fDbg.value = 0;
 
   const activePractical = lighting.practicals?.find((p) => p.enabled && p.intensity > 0.6);
@@ -162,7 +162,7 @@ export function setFaceLightFromConfig(lighting: SceneLightingConfig) {
       activePractical.pos[0],
       activePractical.pos[1],
       activePractical.pos[2],
-      0.38,
+      0.52,
     );
   } else {
     FACE_U.fLamp.value.set(0, 0, 0, 0);

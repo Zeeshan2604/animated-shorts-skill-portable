@@ -438,6 +438,11 @@ export default function App() {
     script: string,
     moodPrompt: string,
     attachments: AttachedFileRef[],
+    options?: {
+      userAnswers?: Record<string, string>;
+      researchContext?: string;
+      researchSources?: Array<{ title: string; uri: string }>;
+    },
   ) => {
     if (!project) return;
     setBusyAction('generate-code');
@@ -451,6 +456,9 @@ export default function App() {
         extraPrompt: moodPrompt,
         autoEstimateTimeline: true,
         attachments: attachments.length > 0 ? attachments : undefined,
+        userAnswers: options?.userAnswers,
+        researchContext: options?.researchContext,
+        researchSources: options?.researchSources,
       });
       hydrateProjectState(res.project);
       void refreshProjectsList();

@@ -182,69 +182,59 @@ export function rcMaps(kind: RcMapKind, repeat = 1, maxAniso = 8): RcMapSet {
         ao = grout ? 0.92 + 0.08 * Math.min(1, Math.min(mx, my) / 0.1) : 0.52;
         bump = 0.95;
       } else if (kind === 'concrete') {
-        // Poured concrete: smooth macro aggregate, warm/cool patches, vertical grime streaks,
-        // architectural panel expansion joints & recessed form-tie holes (zero pixel sparkle)
-        const agg1 = fbm(u * 5, v * 5, 5, 3, 21);
-        const agg2 = fbm(u * 14, v * 14, 14, 2, 27);
-        const patch = fbm(u * 3, v * 3, 3, 2, 31);
-        const streak = fbm(u * 10, v * 2, 10, 2, 33);
+        // Clean Rick's Clips architectural concrete: subtle smooth tonal variation & faint expansion seams
+        const agg1 = fbm(u * 4, v * 4, 4, 2, 21);
+        const patch = fbm(u * 2, v * 2, 2, 2, 31);
         const jx = Math.min((u * 2) % 1, 1 - ((u * 2) % 1));
         const jy = Math.min((v * 2) % 1, 1 - ((v * 2) % 1));
-        const joint = jx < 0.018 || jy < 0.018 ? 0.35 : 1;
-        // Form-tie dimples at panel quarter points
-        const tu = ((u * 2) % 1) - 0.5;
-        const tv = ((v * 2) % 1) - 0.5;
-        const tieDist = Math.hypot(Math.abs(tu) - 0.25, Math.abs(tv) - 0.25);
-        const tie = tieDist < 0.032 ? tieDist / 0.032 : 1;
-        const baseGrime = 0.88 + 0.12 * Math.min(1, v * 2.2 + 0.22 * streak);
+        const joint = jx < 0.012 || jy < 0.012 ? 0.65 : 1;
+        const baseGrime = 0.93 + 0.07 * Math.min(1, v * 2.0);
 
-        h = (0.55 * agg1 + 0.45 * agg2) * joint * (0.5 + 0.5 * tie);
-        c = (0.82 + 0.14 * agg1 + 0.08 * (patch - 0.5)) * baseGrime * (0.72 + 0.28 * joint) * (0.76 + 0.24 * tie);
-        r = 0.86 + 0.10 * (1 - agg2) + (1 - joint) * 0.06;
-        ao = (0.86 + 0.14 * agg1) * (0.62 + 0.38 * joint) * (0.66 + 0.34 * tie);
-        bump = 0.36;
+        h = (0.72 * agg1 + 0.28 * patch) * joint;
+        c = (0.90 + 0.08 * agg1 + 0.05 * (patch - 0.5)) * baseGrime * (0.86 + 0.14 * joint);
+        r = 0.78 + 0.08 * (1 - agg1) + (1 - joint) * 0.05;
+        ao = (0.92 + 0.08 * agg1) * (0.82 + 0.18 * joint);
+        bump = 0.16;
       } else if (kind === 'asphalt') {
-        // Smooth macro asphalt aggregate, subtle worn tracks & hairline cracks (anti-aliased, zero glitter)
-        const grain = fbm(u * 16, v * 16, 16, 2, 41);
-        const wear = fbm(u * 5, v * 5, 5, 3, 45);
-        const crackN = Math.abs(fbm(u * 4, v * 4, 4, 3, 47) - 0.5);
-        const crack = crackN < 0.016 ? crackN / 0.016 : 1;
+        // Smooth wet-ready asphalt aggregate with very gentle macro ripple (no gritty chatter)
+        const grain = fbm(u * 10, v * 10, 10, 2, 41);
+        const wear = fbm(u * 4, v * 4, 4, 2, 45);
         const tireTrack = Math.exp(-Math.pow((u - 0.3) * 7, 2)) + Math.exp(-Math.pow((u - 0.7) * 7, 2));
 
-        h = (0.52 * grain + 0.48 * wear) * (0.55 + 0.45 * crack);
-        c = (0.80 + 0.15 * wear + 0.06 * (grain - 0.5)) * (0.78 + 0.22 * crack) * (1 - 0.05 * tireTrack);
-        r = 0.84 + 0.10 * grain - 0.10 * tireTrack;
-        ao = (0.84 + 0.16 * grain) * (0.68 + 0.32 * crack);
-        bump = 0.28;
+        h = 0.42 * grain + 0.58 * wear;
+        c = (0.86 + 0.10 * wear + 0.04 * (grain - 0.5)) * (1 - 0.04 * tireTrack);
+        r = 0.68 + 0.12 * grain - 0.14 * tireTrack;
+        ao = 0.90 + 0.10 * grain;
+        bump = 0.12;
       } else if (kind === 'metal') {
-        // Directional brushed streaks + subtle panel bevel/rivets
+        // Directional brushed streaks + subtle panel bevel
         const brush =
-          vnoise(u * 4, v * 64, 64, 51) * 0.65 +
-          vnoise(u * 8, v * 32, 32, 53) * 0.35;
-        const pat = fbm(u * 5, v * 5, 5, 3, 57);
-        const seam = Math.min(u, 1 - u, v, 1 - v) < 0.025 ? 0.4 : 1;
+          vnoise(u * 4, v * 48, 48, 51) * 0.65 +
+          vnoise(u * 8, v * 24, 24, 53) * 0.35;
+        const pat = fbm(u * 5, v * 5, 5, 2, 57);
+        const seam = Math.min(u, 1 - u, v, 1 - v) < 0.02 ? 0.55 : 1;
         h = (0.45 * brush + 0.55 * pat) * seam;
-        c = (0.88 + 0.12 * pat) * (0.82 + 0.18 * seam);
-        r = 0.20 + 0.14 * pat + 0.08 * brush;
-        ao = (0.88 + 0.12 * pat) * (0.7 + 0.3 * seam);
-        bump = 0.42;
+        c = (0.90 + 0.10 * pat) * (0.88 + 0.12 * seam);
+        r = 0.18 + 0.12 * pat + 0.06 * brush;
+        ao = (0.90 + 0.10 * pat) * (0.78 + 0.22 * seam);
+        bump = 0.24;
       } else if (kind === 'paintMetal') {
-        // Painted metal: subtle orange-peel micro-bump + fine edge micro-wear
-        const peel = fbm(u * 32, v * 32, 32, 2, 59);
-        const wear = fbm(u * 8, v * 8, 8, 3, 60);
-        h = 0.6 * peel + 0.4 * wear;
-        c = 0.92 + 0.08 * (wear - 0.5);
-        r = 0.30 + 0.12 * peel + 0.08 * (1 - wear);
-        ao = 0.9 + 0.1 * wear;
-        bump = 0.32;
+        // Clean glossy painted metal (signs, vending machine, cars, AC units)
+        const peel = fbm(u * 16, v * 16, 16, 2, 59);
+        const wear = fbm(u * 6, v * 6, 6, 2, 60);
+        h = 0.5 * peel + 0.5 * wear;
+        c = 0.95 + 0.05 * (wear - 0.5);
+        r = 0.24 + 0.08 * peel + 0.06 * (1 - wear);
+        ao = 0.94 + 0.06 * wear;
+        bump = 0.14;
       } else if (kind === 'plastic') {
-        const stipple = vnoise(u * 48, v * 48, 48, 63);
-        const mold = fbm(u * 6, v * 6, 6, 2, 64);
-        h = 0.7 * stipple + 0.3 * mold;
-        c = 0.95 + 0.05 * (mold - 0.5);
-        r = 0.32 + 0.12 * stipple;
-        ao = 0.92 + 0.08 * mold;
-        bump = 0.25;
+        const stipple = vnoise(u * 24, v * 24, 24, 63);
+        const mold = fbm(u * 5, v * 5, 5, 2, 64);
+        h = 0.5 * stipple + 0.5 * mold;
+        c = 0.96 + 0.04 * (mold - 0.5);
+        r = 0.26 + 0.08 * stipple;
+        ao = 0.94 + 0.06 * mold;
+        bump = 0.12;
       } else if (kind === 'fabric') {
         // Woven warp/weft crosshatch
         const warp = Math.sin(u * 48 * Math.PI * 2) * 0.5 + 0.5;
@@ -255,22 +245,22 @@ export function rcMaps(kind: RcMapKind, repeat = 1, maxAniso = 8): RcMapSet {
         c = 0.86 + 0.1 * weave + 0.08 * (fold - 0.5);
         r = 0.88 + 0.1 * (1 - weave);
         ao = 0.78 + 0.22 * weave;
-        bump = 0.6;
+        bump = 0.45;
       } else if (kind === 'ceramic') {
         const glaze = fbm(u * 8, v * 8, 8, 2, 68);
         h = 0.85 + 0.15 * glaze;
-        c = 0.96 + 0.04 * (glaze - 0.5);
-        r = 0.16 + 0.08 * (1 - glaze);
-        ao = 0.95 + 0.05 * glaze;
-        bump = 0.18;
+        c = 0.97 + 0.03 * (glaze - 0.5);
+        r = 0.14 + 0.06 * (1 - glaze);
+        ao = 0.96 + 0.04 * glaze;
+        bump = 0.10;
       } else if (kind === 'paper') {
-        const fiber = fbm(u * 24, v * 24, 24, 3, 69);
-        const grain = vnoise(u * 64, v * 64, 64, 70);
+        const fiber = fbm(u * 20, v * 20, 20, 2, 69);
+        const grain = vnoise(u * 48, v * 48, 48, 70);
         h = 0.6 * fiber + 0.4 * grain;
-        c = 0.91 + 0.09 * (fiber - 0.5);
-        r = 0.90 + 0.08 * grain;
-        ao = 0.88 + 0.12 * fiber;
-        bump = 0.34;
+        c = 0.93 + 0.07 * (fiber - 0.5);
+        r = 0.88 + 0.08 * grain;
+        ao = 0.90 + 0.10 * fiber;
+        bump = 0.22;
       } else if (kind === 'foliage' || kind === 'grass') {
         const g1 = fbm(u * 12, v * 12, 12, 4, 61);
         const g2 = vnoise(u * 48, v * 48, 48, 65);
@@ -278,16 +268,16 @@ export function rcMaps(kind: RcMapKind, repeat = 1, maxAniso = 8): RcMapSet {
         c = 0.78 + 0.26 * g1 + 0.08 * (g2 - 0.5);
         r = kind === 'foliage' ? 0.62 + 0.2 * g2 : 0.84 + 0.12 * g2;
         ao = 0.72 + 0.28 * g1;
-        bump = 0.85;
+        bump = 0.65;
       } else {
-        // plaster / painted wall
-        const n1 = fbm(u * 5, v * 5, 5, 4, 71);
-        const n2 = fbm(u * 18, v * 18, 18, 2, 77);
-        h = 0.6 * n1 + 0.4 * n2;
-        c = 0.92 + 0.08 * (n1 - 0.5);
-        r = 0.72 + 0.18 * (1 - n2);
-        ao = 0.88 + 0.12 * n1;
-        bump = 0.45;
+        // Smooth Rick's Clips illustrated plaster / painted wall
+        const n1 = fbm(u * 4, v * 4, 4, 2, 71);
+        const n2 = fbm(u * 12, v * 12, 12, 2, 77);
+        h = 0.65 * n1 + 0.35 * n2;
+        c = 0.95 + 0.05 * (n1 - 0.5);
+        r = 0.72 + 0.12 * (1 - n2);
+        ao = 0.92 + 0.08 * n1;
+        bump = 0.16;
       }
 
       H[i] = h;
@@ -584,15 +574,17 @@ export function createSkyEnv(
 
   const grad = g.createLinearGradient(0, 0, 0, h);
   if (mode === 'night') {
-    grad.addColorStop(0.0, '#121c3e');
-    grad.addColorStop(0.45, '#243568');
-    grad.addColorStop(0.55, '#3b2450');
-    grad.addColorStop(1.0, '#14172a');
+    // Exact extracted Rick's Clips twilight cobalt-indigo sky (#0c2050 -> #1b3c79) + neon horizon bounce
+    grad.addColorStop(0.0, '#0c2050');
+    grad.addColorStop(0.42, '#1b3c79');
+    grad.addColorStop(0.54, '#5a2b78');
+    grad.addColorStop(1.0, '#101a37');
   } else if (mode === 'interior') {
-    grad.addColorStop(0.0, '#fff2d8');
-    grad.addColorStop(0.45, '#e8cda4');
-    grad.addColorStop(0.58, '#6e322e');
-    grad.addColorStop(1.0, '#361a1c');
+    // Exact extracted Rick's Clips Pachinko/Counter interior (#f3e3c8 ceiling -> #ccad88 wall -> #4c1112 carpet)
+    grad.addColorStop(0.0, '#fff4df');
+    grad.addColorStop(0.40, '#e8cfa6');
+    grad.addColorStop(0.56, '#7a2c24');
+    grad.addColorStop(1.0, '#4c1112');
   } else if (mode === 'golden') {
     grad.addColorStop(0.0, '#5a82c4');
     grad.addColorStop(0.45, '#f2a468');
@@ -609,9 +601,10 @@ export function createSkyEnv(
 
   if (mode === 'night') {
     const lobes = [
-      { x: w * 0.28, y: h * 0.42, r: 30, col: 'rgba(255, 86, 185, 0.78)' },
-      { x: w * 0.62, y: h * 0.44, r: 28, col: 'rgba(72, 210, 255, 0.72)' },
-      { x: w * 0.48, y: h * 0.46, r: 26, col: 'rgba(255, 190, 88, 0.82)' },
+      { x: w * 0.28, y: h * 0.42, r: 34, col: 'rgba(221, 49, 131, 0.88)' },
+      { x: w * 0.44, y: h * 0.44, r: 30, col: 'rgba(252, 226, 124, 0.82)' },
+      { x: w * 0.58, y: h * 0.46, r: 32, col: 'rgba(222, 173, 163, 0.84)' },
+      { x: w * 0.76, y: h * 0.44, r: 28, col: 'rgba(201, 48, 29, 0.75)' },
     ];
     for (const l of lobes) {
       const rg = g.createRadialGradient(l.x, l.y, 1, l.x, l.y, l.r);
@@ -619,6 +612,16 @@ export function createSkyEnv(
       rg.addColorStop(1, 'rgba(0,0,0,0)');
       g.fillStyle = rg;
       g.fillRect(l.x - l.r, l.y - l.r, l.r * 2, l.r * 2);
+    }
+  } else if (mode === 'interior') {
+    // Overhead fluorescent ceiling strip highlights for crisp red stool & glass reflections!
+    for (const sx of [w * 0.25, w * 0.5, w * 0.75]) {
+      const rg = g.createRadialGradient(sx, h * 0.16, 2, sx, h * 0.16, 36);
+      rg.addColorStop(0, 'rgba(255, 252, 240, 1.0)');
+      rg.addColorStop(0.45, 'rgba(255, 236, 198, 0.55)');
+      rg.addColorStop(1, 'rgba(255, 236, 198, 0)');
+      g.fillStyle = rg;
+      g.fillRect(sx - 36, h * 0.16 - 36, 72, 72);
     }
   } else {
     const sx = mode === 'golden' ? w * 0.72 : w * 0.65;

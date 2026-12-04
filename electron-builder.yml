@@ -1,0 +1,44 @@
+appId: com.animatedshorts.studio
+productName: AnimatedShorts Studio
+directories:
+  output: release
+asar: false
+files:
+  - dist/**/*
+  - electron/**/*
+  - server.ts
+  - server/**/*
+  - src/**/*
+  - package.json
+  - node_modules/**/*
+extraResources:
+  - from: studio
+    to: studio
+    filter:
+      - '**/*'
+  - from: skills
+    to: skills
+    filter:
+      - '**/*'
+  - from: references
+    to: references
+    filter:
+      - '**/*'
+  - from: library
+    to: library
+    filter:
+      - '**/*'
+  - from: tools
+    to: tools
+    filter:
+      - '**/*'
+win:
+  target:
+    - target: dir
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+portable:
+  artifactName: AnimatedShortsStudio-Portable-${version}.exe

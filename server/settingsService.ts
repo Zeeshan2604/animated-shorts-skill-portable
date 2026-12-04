@@ -124,15 +124,28 @@ export function saveServerSettings(
 async function resolveBinaryPath(bin: string): Promise<string | null> {
   const trimmed = bin.trim();
   if (!trimmed) return null;
+  const isWin = process.platform === 'win32';
   if (trimmed.includes(path.sep) || trimmed.includes('/')) {
     const abs = path.isAbsolute(trimmed)
       ? trimmed
       : path.resolve(WORKSPACE_ROOT, trimmed);
     return fs.existsSync(abs) ? abs : null;
   }
+  const portableCandidate = path.join(
+    WORKSPACE_ROOT,
+    'tools',
+    'whisper',
+    isWin && !trimmed.toLowerCase().endsWith('.exe') ? `${trimmed}.exe` : trimmed,
+  );
+  if (fs.existsSync(portableCandidate)) {
+    return portableCandidate;
+  }
   try {
-    const { stdout } = await execFileAsync('which', [trimmed]);
-    const found = stdout.trim();
+    const { stdout } = await execFileAsync(isWin ? 'where' : 'which', [trimmed]);
+    const found = stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find(Boolean);
     return found || null;
   } catch {
     return null;

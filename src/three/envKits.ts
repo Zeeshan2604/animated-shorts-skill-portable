@@ -1,5 +1,8 @@
 import * as THREE from 'three';
+import { Reflector } from 'three/addons/objects/Reflector.js';
 import type { TodName } from '../types/studio';
+import { NOINK } from './characterRig';
+import { applyRickInkOutlines } from './rickOutlines';
 import {
   applyMetricWorldUVs,
   ensureMetricUVsOnGroup,
@@ -7,6 +10,90 @@ import {
   rcMat,
   type RcMatKind,
 } from './rcMaps';
+
+/**
+ * Custom Rick's Clips wet-pavement planar Reflector shader:
+ * vertically blurred 5-tap neon sheen (matches extracted FloorVertReflRatio = 1.43),
+ * translucent wet indigo tint, and luminous highlight boost over road/sidewalk/alley geometry.
+ */
+const WET_PAVEMENT_REFLECTOR_SHADER = {
+  name: 'WetPavementReflectorShader',
+  uniforms: {
+    color: { value: new THREE.Color('#283668') },
+    tDiffuse: { value: null as THREE.Texture | null },
+    textureMatrix: { value: new THREE.Matrix4() },
+  },
+  vertexShader: /* glsl */ `
+    uniform mat4 textureMatrix;
+    varying vec4 vUv;
+    varying vec3 vWorldPos;
+    void main() {
+      vUv = textureMatrix * vec4(position, 1.0);
+      vec4 wp = modelMatrix * vec4(position, 1.0);
+      vWorldPos = wp.xyz;
+      gl_Position = projectionMatrix * viewMatrix * wp;
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform vec3 color;
+    uniform sampler2D tDiffuse;
+    varying vec4 vUv;
+    varying vec3 vWorldPos;
+
+    void main() {
+      vec2 proj = vUv.xy / max(vUv.w, 0.0001);
+      // Gentle puddle ripple perturbation so wet asphalt reflects organically
+      float rip = sin(vWorldPos.x * 2.2 + vWorldPos.z * 1.6) * 0.0044
+                + cos(vWorldPos.x * 4.6 - vWorldPos.z * 3.3) * 0.0024;
+      // 5-tap vertical wet-sheen blur matching Rick's Clips rain-slicked asphalt (FloorVertReflRatio = 1.43)
+      vec3 c0 = texture2D(tDiffuse, proj + vec2(rip, -0.024)).rgb;
+      vec3 c1 = texture2D(tDiffuse, proj + vec2(-rip * 0.6, -0.011)).rgb;
+      vec3 c2 = texture2D(tDiffuse, proj + vec2(rip * 0.4, 0.0)).rgb;
+      vec3 c3 = texture2D(tDiffuse, proj + vec2(-rip * 0.5, 0.012)).rgb;
+      vec3 c4 = texture2D(tDiffuse, proj + vec2(rip * 0.7, 0.025)).rgb;
+      vec3 refl = c0 * 0.16 + c1 * 0.22 + c2 * 0.24 + c3 * 0.22 + c4 * 0.16;
+
+      float lum = dot(refl, vec3(0.2126, 0.7152, 0.0722));
+      // Blend indigo wet-pavement base with vibrant reflected neon & doorway highlights
+      vec3 wetCol = mix(color * 0.58 + refl * 0.62, refl * 1.12, smoothstep(0.16, 0.78, lum));
+
+      // Subtle puddle glossiness patchiness
+      float puddle = 0.5 + 0.5 * sin(vWorldPos.x * 0.55 + 0.6) * cos(vWorldPos.z * 0.48 - 0.3);
+      float alpha = clamp(0.32 + 0.22 * puddle + smoothstep(0.18, 0.85, lum) * 0.30, 0.24, 0.76);
+
+      // Soft edge fade near reflector perimeter
+      float edgeX = 1.0 - smoothstep(13.5, 16.5, abs(vWorldPos.x + 1.0));
+      float edgeZ = 1.0 - smoothstep(16.5, 19.2, vWorldPos.z);
+      alpha *= edgeX * edgeZ;
+
+      gl_FragColor = vec4(wetCol, alpha);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }
+  `,
+};
+
+function createWetPavementReflector(width: number, height: number): THREE.Mesh {
+  const geo = new THREE.PlaneGeometry(width, height);
+  const reflector = new Reflector(geo, {
+    color: 0x263566,
+    textureWidth: 512,
+    textureHeight: 512,
+    clipBias: 0.004,
+    multisample: 0,
+    shader: WET_PAVEMENT_REFLECTOR_SHADER,
+  });
+  reflector.camera.layers.enable(NOINK);
+  const mat = reflector.material as THREE.ShaderMaterial;
+  mat.transparent = true;
+  mat.depthWrite = false;
+  reflector.renderOrder = 2;
+  reflector.userData.isPlanarReflector = true;
+  reflector.userData.outdoorOnlyReflector = true;
+  reflector.userData.noOutline = true;
+  reflector.raycast = () => {};
+  return reflector;
+}
 
 function tagEditable<T extends THREE.Object3D>(
   obj: T,
@@ -116,36 +203,27 @@ function makeConcretePanelTexture(baseHex: string, maxAniso: number): THREE.Canv
   g.fillStyle = baseHex;
   g.fillRect(0, 0, 512, 512);
 
-  // Architectural concrete panel grid + tie-rod holes + subtle vertical rain streaks
-  g.strokeStyle = 'rgba(15, 18, 32, 0.32)';
-  g.lineWidth = 3;
+  // Clean Rick's Clips stylized architectural panel lines (subtle & smooth, never muddy/gritty)
+  g.strokeStyle = 'rgba(20, 14, 34, 0.16)';
+  g.lineWidth = 2;
   for (let y = 0; y <= 512; y += 128) {
     g.beginPath();
     g.moveTo(0, y);
     g.lineTo(512, y);
     g.stroke();
   }
-  for (let x = 0; x <= 512; x += 128) {
+  for (let x = 0; x <= 512; x += 256) {
     g.beginPath();
     g.moveTo(x, 0);
     g.lineTo(x, 512);
     g.stroke();
   }
-  g.fillStyle = 'rgba(15, 18, 32, 0.25)';
-  for (let y = 32; y < 512; y += 128) {
-    for (let x = 32; x < 512; x += 128) {
-      g.beginPath();
-      g.arc(x, y, 4, 0, Math.PI * 2);
-      g.arc(x + 64, y, 4, 0, Math.PI * 2);
-      g.fill();
-    }
-  }
-  // Subtle grime at bottom
-  const grime = g.createLinearGradient(0, 380, 0, 512);
-  grime.addColorStop(0, 'rgba(10,12,24,0)');
-  grime.addColorStop(1, 'rgba(10,12,24,0.38)');
+  // Soft vertical atmospheric wash near base
+  const grime = g.createLinearGradient(0, 390, 0, 512);
+  grime.addColorStop(0, 'rgba(14,12,30,0)');
+  grime.addColorStop(1, 'rgba(14,12,30,0.22)');
   g.fillStyle = grime;
-  g.fillRect(0, 380, 512, 132);
+  g.fillRect(0, 390, 512, 122);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -161,8 +239,8 @@ function makeCrimsonDiamondCarpetTexture(maxAniso: number): THREE.CanvasTexture 
   c.width = 256;
   c.height = 256;
   const g = c.getContext('2d')!;
-  // Rich deep burgundy-crimson base (exact reference Pachinko parlor carpet!)
-  g.fillStyle = '#5c141c';
+  // Exact extracted Ref 02 / 04 crimson carpet base (#4c1112)
+  g.fillStyle = '#4c1112';
   g.fillRect(0, 0, 256, 256);
 
   const sz = 64;
@@ -170,31 +248,31 @@ function makeCrimsonDiamondCarpetTexture(maxAniso: number): THREE.CanvasTexture 
     for (let x = 0; x < 4; x++) {
       const cx = x * sz + sz / 2;
       const cy = y * sz + sz / 2;
-      // Outer gold diamond border
-      g.strokeStyle = '#c88c46';
+      // Warm gold diamond lattice border
+      g.strokeStyle = '#d49a4c';
       g.lineWidth = 3;
       g.beginPath();
-      g.moveTo(cx, cy - 26);
-      g.lineTo(cx + 26, cy);
-      g.lineTo(cx, cy + 26);
-      g.lineTo(cx - 26, cy);
+      g.moveTo(cx, cy - 27);
+      g.lineTo(cx + 27, cy);
+      g.lineTo(cx, cy + 27);
+      g.lineTo(cx - 27, cy);
       g.closePath();
       g.stroke();
 
-      // Inner dark velvet diamond
-      g.fillStyle = '#3b0c12';
+      // Inner rich velvet diamond
+      g.fillStyle = '#360a0d';
       g.beginPath();
-      g.moveTo(cx, cy - 18);
-      g.lineTo(cx + 18, cy);
-      g.lineTo(cx, cy + 18);
-      g.lineTo(cx - 18, cy);
+      g.moveTo(cx, cy - 19);
+      g.lineTo(cx + 19, cy);
+      g.lineTo(cx, cy + 19);
+      g.lineTo(cx - 19, cy);
       g.closePath();
       g.fill();
 
       // Center gold rosette dot
-      g.fillStyle = '#e5aa56';
+      g.fillStyle = '#eab45e';
       g.beginPath();
-      g.arc(cx, cy, 5, 0, Math.PI * 2);
+      g.arc(cx, cy, 4.5, 0, Math.PI * 2);
       g.fill();
     }
   }
@@ -1108,24 +1186,29 @@ function buildPachinkoStation(
   scoreNum: string,
   maxAniso: number,
   includeStool = true,
+  lampGlowTex?: THREE.CanvasTexture,
 ): THREE.Group {
   const g = new THREE.Group();
-  const cabMat = rcMat('paintMetal', { color: '#191620', roughness: 0.28, metalness: 0.42 }, 1, maxAniso);
-  const chromeMat = rcMat('metal', { color: '#e2e8f2', roughness: 0.14, metalness: 0.94 }, 1, maxAniso);
+  // Exact Ref 02 dark wine-charcoal machine body (#443033) + crisp chrome trim + glossy mushroom-dome red stool (#8c1416)
+  const cabMat = rcMat('paintMetal', { color: '#3e2c30', roughness: 0.26, metalness: 0.36 }, 1, maxAniso);
+  const chromeMat = rcMat('metal', { color: '#e6ecf5', roughness: 0.12, metalness: 0.94 }, 1, maxAniso);
   const redVinylMat = rcMat('plastic', {
-    color: '#c92228',
-    roughness: 0.22,
-    metalness: 0.06,
-    clearcoat: 0.88,
-    clearcoatRoughness: 0.14,
+    color: '#8f1518',
+    roughness: 0.10,
+    metalness: 0.04,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+    envMapIntensity: 1.45,
   });
 
-  // Main dark glossy machine cabinet
+  // Main dark glossy machine cabinet + metallic bezel trim
   const cab = new THREE.Mesh(applyMetricWorldUVs(new THREE.BoxGeometry(0.86, 2.25, 0.52), 1.0), cabMat);
   cab.position.set(0, 1.125, -0.26);
   cab.castShadow = true;
   cab.receiveShadow = true;
-  g.add(cab);
+  const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.76, 1.04, 0.04), chromeMat);
+  bezel.position.set(0, 1.32, -0.005);
+  g.add(cab, bezel);
 
   // Illuminated game screen
   const screenTex = makePachinkoScreenTexture(variant, maxAniso);
@@ -1135,19 +1218,19 @@ function buildPachinkoStation(
       map: screenTex,
       emissiveMap: screenTex,
       emissive: '#ffffff',
-      emissiveIntensity: variant === '777' ? 1.1 : 0.72,
-      roughness: 0.18,
+      emissiveIntensity: variant === '777' ? 1.05 : 0.78,
+      roughness: 0.15,
     }),
   );
-  screen.position.set(0, 1.32, 0.008);
+  screen.position.set(0, 1.32, 0.018);
   g.add(screen);
 
   // Top digital red LED counter box
   const ledTex = makeSimpleCardTexture(
     160,
     64,
-    '#120c10',
-    '#3a2a30',
+    '#140c10',
+    '#4a3238',
     [{ text: scoreNum, color: '#ff5238', size: 38, y: 34 }],
     maxAniso,
   );
@@ -1160,29 +1243,68 @@ function buildPachinkoStation(
       emissiveIntensity: 0.95,
     }),
   );
-  led.position.set(0, 1.98, 0.008);
+  led.position.set(0, 1.98, 0.014);
   g.add(led);
 
-  // Metallic chrome ball tray ledge
+  // Flashing crimson jackpot dome lamp atop cabinet (iconic Ref 02 top aisle lights!)
+  const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.075, 0.05, 10), chromeMat);
+  lampBase.position.set(0, 2.28, -0.14);
+  const lampDome = new THREE.Mesh(
+    new THREE.SphereGeometry(0.068, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.65),
+    new THREE.MeshStandardMaterial({
+      color: '#ff3428',
+      emissive: '#ff2e22',
+      emissiveIntensity: variant === '777' ? 1.5 : 0.75,
+      roughness: 0.16,
+    }),
+  );
+  lampDome.position.set(0, 2.30, -0.14);
+  g.add(lampBase, lampDome);
+  if (lampGlowTex && variant === '777') {
+    const lampHalo = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.55, 0.55),
+      new THREE.MeshBasicMaterial({
+        map: lampGlowTex,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        opacity: 0.42,
+      }),
+    );
+    lampHalo.position.set(0, 2.34, -0.06);
+    g.add(lampHalo);
+  }
+
+  // Metallic chrome ball tray ledge + launcher knob
   const tray = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.09, 0.22), chromeMat);
   tray.position.set(0, 0.76, 0.08);
-  g.add(tray);
+  const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.04, 0.06, 12), chromeMat);
+  knob.rotation.x = Math.PI / 2;
+  knob.position.set(0.28, 0.76, 0.2);
+  g.add(tray, knob);
 
   if (includeStool) {
-    // Glossy red swivel barstool on chrome pedestal
+    // Glossy rounded mushroom-dome red swivel stool (exact Ref 02 silhouette & crisp white specular highlight!)
     const stool = new THREE.Group();
     stool.position.set(0, 0, 0.68);
-    const basePlate = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.23, 0.035, 14), chromeMat);
+    const basePlate = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.24, 0.035, 16), chromeMat);
     basePlate.position.y = 0.02;
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.036, 0.5, 10), chromeMat);
-    pole.position.y = 0.26;
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.036, 0.48, 10), chromeMat);
+    pole.position.y = 0.25;
     const footRing = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.015, 8, 16), chromeMat);
     footRing.rotation.x = Math.PI / 2;
-    footRing.position.y = 0.2;
-    const seat = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.22, 0.13, 18), redVinylMat);
-    seat.position.y = 0.54;
-    seat.castShadow = true;
-    stool.add(basePlate, pole, footRing, seat);
+    footRing.position.y = 0.19;
+    const seatBase = new THREE.Mesh(new THREE.CylinderGeometry(0.235, 0.20, 0.11, 18), redVinylMat);
+    seatBase.position.y = 0.52;
+    seatBase.castShadow = true;
+    const seatDome = new THREE.Mesh(
+      new THREE.SphereGeometry(0.238, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.52),
+      redVinylMat,
+    );
+    seatDome.scale.set(1, 0.46, 1);
+    seatDome.position.y = 0.57;
+    seatDome.userData.noOutline = true;
+    stool.add(basePlate, pole, footRing, seatBase, seatDome);
     g.add(stool);
   }
 
@@ -1236,10 +1358,22 @@ function buildTokyoAlleyAndStreet(maxAniso: number): THREE.Group {
   wetRoad.receiveShadow = true;
   root.add(wetRoad);
 
-  // Sidewalks & Alley Pavement with metric world UVs + matte PBR concrete
-  const sidewalkMat = rcMat('concrete', { color: '#333b56', roughness: 0.88, metalness: 0.0 }, 1, maxAniso);
+  // Wet glossy sidewalk (Ref 01/03 Wet Sidewalk Rim Blue #273566) + wet alley pavement (#34245a)
+  const sidewalkMat = rcMat(
+    'concrete',
+    {
+      color: '#2b3a6e',
+      roughness: 0.26,
+      metalness: 0.08,
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.14,
+      envMapIntensity: 1.25,
+    },
+    1,
+    maxAniso,
+  );
   const sidewalk = new THREE.Mesh(applyMetricWorldUVs(new THREE.BoxGeometry(84, 0.08, 3.6), 2.2), sidewalkMat);
-  sidewalk.position.set(0, -0.035, 6.2);
+  sidewalk.position.set(0, -0.038, 6.2);
   sidewalk.receiveShadow = true;
   root.add(sidewalk);
 
@@ -1247,18 +1381,24 @@ function buildTokyoAlleyAndStreet(maxAniso: number): THREE.Group {
   const alleyFloor = new THREE.Mesh(
     alleyFloorGeo,
     rcMat('asphalt', {
-      color: '#252c48',
-      roughness: 0.30,
+      color: '#342258',
+      roughness: 0.22,
       metalness: 0.12,
-      clearcoat: 0.62,
-      clearcoatRoughness: 0.24,
-      envMapIntensity: 0.95,
+      clearcoat: 0.88,
+      clearcoatRoughness: 0.14,
+      envMapIntensity: 1.2,
     }, 1, maxAniso),
   );
   alleyFloor.rotation.x = -Math.PI / 2;
-  alleyFloor.position.set(0, 0.004, 0.4);
+  alleyFloor.position.set(0, 0.001, 0.4);
   alleyFloor.receiveShadow = true;
   root.add(alleyFloor);
+
+  // Real-time planar wet-pavement Reflector spanning street, sidewalk, AND alley floor!
+  const wetReflector = createWetPavementReflector(33, 23.4);
+  wetReflector.rotation.x = -Math.PI / 2;
+  wetReflector.position.set(-1.0, 0.007, 7.5);
+  root.add(wetReflector);
 
   // Warm golden bounce pool on alley floor right beneath the exchange window
   const floorWarmPool = new THREE.Mesh(
@@ -1268,59 +1408,60 @@ function buildTokyoAlleyAndStreet(maxAniso: number): THREE.Group {
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      opacity: 0.38,
+      opacity: 0.34,
     }),
   );
   floorWarmPool.rotation.x = -Math.PI / 2;
-  floorWarmPool.position.set(0, 0.012, -1.8);
+  floorWarmPool.position.set(0, 0.011, -1.8);
   root.add(floorWarmPool);
 
-  // Cyan bounce pool from blue vending machine
-  const floorCyanPool = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.2, 3.4),
+  // Purple-magenta neon spill pool at alley mouth (Ref 06 Alley Wet Pavement #481975)
+  const floorMagentaPool = new THREE.Mesh(
+    new THREE.PlaneGeometry(4.4, 5.2),
     new THREE.MeshBasicMaterial({
-      map: glowCyanTex,
+      map: glowMagentaTex,
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      opacity: 0.28,
+      opacity: 0.34,
     }),
   );
-  floorCyanPool.rotation.x = -Math.PI / 2;
-  floorCyanPool.position.set(-0.9, 0.012, 1.5);
-  root.add(floorCyanPool);
+  floorMagentaPool.rotation.x = -Math.PI / 2;
+  floorMagentaPool.position.set(-0.4, 0.011, 2.2);
+  root.add(floorMagentaPool);
 
-  // 2. Narrow Back-Alley Walls + Concrete Panels (PBR height-derived normal/roughness/AO + world UVs) + Architectural Baseboards
-  const concreteTex = makeConcretePanelTexture('#3f4b6e', maxAniso);
+  // 2. Smooth Rick's Clips Back-Alley Walls (Ref 06: purple-lit left #4d2780, cobalt-slate right #2d3c68, smooth plaster back #5d4b7c)
   const concreteMaps = rcMaps('concrete', 1, maxAniso);
-  const concreteMat = new THREE.MeshPhysicalMaterial({
-    map: concreteTex,
-    normalMap: concreteMaps.normalMap,
-    normalScale: new THREE.Vector2(0.95, 0.95),
-    roughnessMap: concreteMaps.roughnessMap,
-    aoMap: concreteMaps.aoMap,
-    aoMapIntensity: 0.68,
-    bumpMap: concreteMaps.bumpMap,
-    bumpScale: 0.008,
-    color: 0xffffff,
-    roughness: 0.92,
-    metalness: 0,
-    envMapIntensity: 0.26,
-  });
-  const curbMat = rcMat('concrete', { color: '#242b42', roughness: 0.92 }, 1, maxAniso);
+  const makeAlleyWallMat = (hex: string) =>
+    new THREE.MeshPhysicalMaterial({
+      map: makeConcretePanelTexture(hex, maxAniso),
+      normalMap: concreteMaps.normalMap,
+      normalScale: new THREE.Vector2(0.24, 0.24),
+      roughnessMap: concreteMaps.roughnessMap,
+      aoMap: concreteMaps.aoMap,
+      aoMapIntensity: 0.34,
+      color: 0xffffff,
+      roughness: 0.80,
+      metalness: 0,
+      envMapIntensity: 0.38,
+    });
+  const leftWallMat = makeAlleyWallMat('#5a3488');
+  const rightWallMat = makeAlleyWallMat('#33406e');
+  const backWallMat = makeAlleyWallMat('#655486');
+  const curbMat = rcMat('concrete', { color: '#242b48', roughness: 0.84 }, 1, maxAniso);
 
   const alleyWallsG = tagEditable(new THREE.Group(), 'arch:alley_walls', 'Alley Concrete Walls', 'architecture', 'concrete');
-  const leftWall = new THREE.Mesh(applyMetricWorldUVs(new THREE.BoxGeometry(0.4, 9.5, 10.6), 2.4), concreteMat);
+  const leftWall = new THREE.Mesh(applyMetricWorldUVs(new THREE.BoxGeometry(0.4, 9.5, 10.6), 2.4), leftWallMat);
   leftWall.position.set(-2.4, 4.75, 0.2);
   leftWall.receiveShadow = true;
   const leftCurb = new THREE.Mesh(applyMetricWorldUVs(new THREE.BoxGeometry(0.14, 0.24, 10.6), 1.2), curbMat);
   leftCurb.position.set(-2.15, 0.12, 0.2);
-  const rightWall = new THREE.Mesh(applyMetricWorldUVs(new THREE.BoxGeometry(0.4, 9.5, 10.6), 2.4), concreteMat);
+  const rightWall = new THREE.Mesh(applyMetricWorldUVs(new THREE.BoxGeometry(0.4, 9.5, 10.6), 2.4), rightWallMat);
   rightWall.position.set(2.4, 4.75, 0.2);
   rightWall.receiveShadow = true;
   const rightCurb = new THREE.Mesh(applyMetricWorldUVs(new THREE.BoxGeometry(0.14, 0.24, 10.6), 1.2), curbMat);
   rightCurb.position.set(2.15, 0.12, 0.2);
-  const backWall = new THREE.Mesh(applyMetricWorldUVs(new THREE.BoxGeometry(5.2, 9.5, 0.45), 2.4), concreteMat);
+  const backWall = new THREE.Mesh(applyMetricWorldUVs(new THREE.BoxGeometry(5.2, 9.5, 0.45), 2.4), backWallMat);
   backWall.position.set(0, 4.75, -4.1);
   backWall.receiveShadow = true;
   const backCurb = new THREE.Mesh(applyMetricWorldUVs(new THREE.BoxGeometry(4.8, 0.24, 0.16), 1.2), curbMat);
@@ -1404,20 +1545,27 @@ function buildTokyoAlleyAndStreet(maxAniso: number): THREE.Group {
   lampBulb.position.set(0, 0.76, 0.33);
   winGroup.add(lampBracket, lampShade, lampBulb);
 
-  // Warm golden-amber interior panel (calibrated below bloom clipping threshold)
+  // Dark angled awning overhang above exchange window (Ref 06 detail)
+  const awningMat = rcMat('fabric', { color: '#2b2234', roughness: 0.85 }, 1, maxAniso);
+  const winAwning = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.08, 0.56), awningMat);
+  winAwning.position.set(0, 0.78, 0.28);
+  winAwning.rotation.x = 0.28;
+  winGroup.add(winAwning);
+
+  // Warm luminous cream-amber exchange window panel (exact Ref 06 swatch #f1e6c6, Luma 0.903)
   const interiorGlow = new THREE.Mesh(
     new THREE.PlaneGeometry(1.48, 0.96),
     new THREE.MeshStandardMaterial({
-      color: '#f7d288',
-      emissive: '#d88b32',
-      emissiveIntensity: 0.52,
-      roughness: 0.42,
+      color: '#f4e8ca',
+      emissive: '#e8c47a',
+      emissiveIntensity: 0.78,
+      roughness: 0.35,
     }),
   );
   interiorGlow.position.set(0, -0.06, 0.085);
   winGroup.add(interiorGlow);
 
-  // Subtle restrained warm window spill (no harsh glowing orange ball!)
+  // Subtle restrained warm window spill
   const windowHalo = new THREE.Mesh(
     new THREE.PlaneGeometry(2.6, 2.2),
     new THREE.MeshBasicMaterial({
@@ -1425,7 +1573,7 @@ function buildTokyoAlleyAndStreet(maxAniso: number): THREE.Group {
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      opacity: 0.12,
+      opacity: 0.14,
     }),
   );
   windowHalo.position.set(0, 0.0, 0.18);
@@ -1621,16 +1769,16 @@ function buildTokyoAlleyAndStreet(maxAniso: number): THREE.Group {
   aFrame.rotation.x = -0.14;
   root.add(aFrame);
 
-  // 5. HERO EXTERIOR FACADE: "PRIZE HALL / PACHINKO · SLOTS" (left of alley entrance, x = -6.8, z = 4.6)
+  // 5. HERO EXTERIOR FACADE: "PRIZE HALL / PACHINKO · SLOTS" (Ref 01 & Ref 03 exact colors & signage!)
   const prizeHall = tagEditable(new THREE.Group(), 'arch:prize_hall', 'Prize Hall Facade', 'architecture', 'concrete');
   prizeHall.position.set(-6.8, 0, 4.6);
 
   const hallBody = new THREE.Mesh(
     new THREE.BoxGeometry(8.4, 11.5, 6.2),
     new THREE.MeshStandardMaterial({
-      map: makeBuildingFacadeTexture('#2b334f', '#ffd27a', '#6ad4ff', 2, maxAniso),
+      map: makeBuildingFacadeTexture('#3d2560', '#ffd27a', '#de52a8', 2, maxAniso),
       color: 0xffffff,
-      roughness: 0.72,
+      roughness: 0.68,
     }),
   );
   hallBody.position.set(0, 5.75, -3.1);
@@ -1641,10 +1789,10 @@ function buildTokyoAlleyAndStreet(maxAniso: number): THREE.Group {
   const newMachTex = makeNeonSignTexture({
     width: 512,
     height: 160,
-    bg: '#4d1448',
-    border: '#ff52b8',
+    bg: '#681856',
+    border: '#dd3183',
     lines: [
-      { text: '新台入替', color: '#ffe570', size: 46, y: 56 },
+      { text: '新台入替', color: '#fce27c', size: 46, y: 56 },
       { text: 'NEW MACHINES', color: '#ffffff', size: 34, y: 112 },
     ],
     maxAniso,
@@ -1654,65 +1802,92 @@ function buildTokyoAlleyAndStreet(maxAniso: number): THREE.Group {
     new THREE.MeshStandardMaterial({
       map: newMachTex,
       emissiveMap: newMachTex,
-      emissive: '#ff88cc',
-      emissiveIntensity: 0.75,
+      emissive: '#f268b8',
+      emissiveIntensity: 0.85,
     }),
   );
   newMachBoard.position.set(0, 4.75, 0.14);
   prizeHall.add(newMachBoard);
 
-  // Gold-lettered dark bronze fascia: "PRIZE HALL / PACHINKO · SLOTS"
+  // Mahogany bronze fascia: "PRIZE HALL / PACHINKO · SLOTS" (exact Ref 03 swatch #5e3116)
   const hallTitleTex = makeNeonSignTexture({
     width: 512,
     height: 180,
-    bg: '#2c1e18',
-    border: '#e5b858',
+    bg: '#5e3116',
+    border: '#f0c458',
     lines: [
-      { text: 'PRIZE HALL', color: '#ffe08a', size: 64, y: 68 },
-      { text: 'PACHINKO  ·  SLOTS', color: '#f2c86c', size: 28, y: 132 },
+      { text: 'PRIZE HALL', color: '#ffea98', size: 64, y: 68 },
+      { text: 'PACHINKO  ·  SLOTS', color: '#f5cf70', size: 28, y: 132 },
     ],
     maxAniso,
   });
   const hallTitle = new THREE.Mesh(
-    new THREE.BoxGeometry(4.4, 1.35, 0.26),
+    new THREE.BoxGeometry(4.5, 1.35, 0.26),
     new THREE.MeshStandardMaterial({
       map: hallTitleTex,
       emissiveMap: hallTitleTex,
       emissive: '#ffcf68',
-      emissiveIntensity: 0.65,
+      emissiveIntensity: 0.72,
     }),
   );
   hallTitle.position.set(0, 3.35, 0.16);
   prizeHall.add(hallTitle);
 
-  // Brushed steel sliding AUTO DOOR with translucent glass, mullions, and warm interior hall glow
-  const doorSteelMat = rcMat('steel', { color: '#454e62' }, 1, maxAniso);
-  const doorGlassMat = rcMat('glass', { color: '#d8eaff', opacity: 0.26 }, 1, maxAniso);
-  const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(2.64, 2.58, 0.24), doorSteelMat);
+  // Flanking crimson/gold "SAKURA SEVEN" pillar posters beside the entrance doorway (exact Ref 03 detail!)
+  const posterTex = makeSimpleCardTexture(
+    180,
+    300,
+    '#7c1824',
+    '#f0c458',
+    [
+      { text: 'SAKURA', color: '#ffe588', size: 30, y: 64 },
+      { text: 'SEVEN', color: '#ffffff', size: 34, y: 112 },
+      { text: '777', color: '#fce27c', size: 62, y: 196 },
+      { text: '新台導入', color: '#ffd0dc', size: 22, y: 256 },
+    ],
+    maxAniso,
+  );
+  const posterMat = new THREE.MeshStandardMaterial({
+    map: posterTex,
+    emissiveMap: posterTex,
+    emissive: '#ff9068',
+    emissiveIntensity: 0.45,
+    roughness: 0.35,
+  });
+  for (const px of [-2.05, 2.05]) {
+    const posterBox = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.65, 0.08), posterMat);
+    posterBox.position.set(px, 1.55, 0.08);
+    prizeHall.add(posterBox);
+  }
+
+  // Brushed steel sliding AUTO DOOR with translucent glass, mullions, and luminous warm interior (#deada3)
+  const doorSteelMat = rcMat('steel', { color: '#4c5468' }, 1, maxAniso);
+  const doorGlassMat = rcMat('glass', { color: '#ffe6d4', opacity: 0.24 }, 1, maxAniso);
+  const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(2.68, 2.58, 0.24), doorSteelMat);
   doorFrame.position.set(0, 1.29, 0.08);
   const doorInterior = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.22, 2.34),
+    new THREE.PlaneGeometry(2.26, 2.34),
     new THREE.MeshStandardMaterial({
-      color: '#f2d49a',
-      emissive: '#e8a446',
-      emissiveIntensity: 0.52,
-      roughness: 0.65,
+      color: '#f0c8b0',
+      emissive: '#e6a878',
+      emissiveIntensity: 0.85,
+      roughness: 0.52,
     }),
   );
   doorInterior.position.set(0, 1.22, 0.205);
   // Subtle silhouette shelves / glowing machine columns inside the entrance
   const insideColMat = new THREE.MeshStandardMaterial({
-    color: '#6d3e34',
-    emissive: '#a84438',
-    emissiveIntensity: 0.25,
-    roughness: 0.7,
+    color: '#88483c',
+    emissive: '#c85c48',
+    emissiveIntensity: 0.35,
+    roughness: 0.65,
   });
   for (const ix of [-0.72, 0.72]) {
     const col = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 1.78), insideColMat);
     col.position.set(ix, 1.05, 0.208);
     prizeHall.add(col);
   }
-  const doorGlass = new THREE.Mesh(new THREE.PlaneGeometry(2.22, 2.34), doorGlassMat);
+  const doorGlass = new THREE.Mesh(new THREE.PlaneGeometry(2.26, 2.34), doorGlassMat);
   doorGlass.position.set(0, 1.22, 0.22);
   const centerStile = new THREE.Mesh(new THREE.BoxGeometry(0.07, 2.38, 0.06), doorSteelMat);
   centerStile.position.set(0, 1.22, 0.23);
@@ -1722,19 +1897,39 @@ function buildTokyoAlleyAndStreet(maxAniso: number): THREE.Group {
   transomBar.position.set(0, 2.02, 0.23);
   const safetyStripe = new THREE.Mesh(
     new THREE.PlaneGeometry(2.16, 0.05),
-    new THREE.MeshBasicMaterial({ color: '#e5b858' }),
+    new THREE.MeshBasicMaterial({ color: '#f0c458' }),
   );
   safetyStripe.position.set(0, 1.38, 0.226);
   prizeHall.add(doorFrame, doorInterior, doorGlass, centerStile, midRail, transomBar, safetyStripe);
 
-  // Iconic Tall Vertical Glowing Neon "PACHINKO ↓" Sign projecting over the street!
+  // Twin potted entryway plants flanking PRIZE HALL doors (Ref 03 detail)
+  const entryPotMat = rcMat('ceramic', { color: '#7a452c', roughness: 0.44 }, 1, maxAniso);
+  const entryLeafMat = rcMat('foliage', { color: '#2d7a4a' }, 1, maxAniso);
+  for (const px of [-1.62, 1.62]) {
+    const ep = new THREE.Group();
+    ep.position.set(px, 0, 0.42);
+    const potMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.14, 0.34, 10), entryPotMat);
+    potMesh.position.y = 0.17;
+    ep.add(potMesh);
+    for (let li = 0; li < 5; li++) {
+      const a = (li / 5) * Math.PI * 2;
+      const lf = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.56, 5), entryLeafMat);
+      lf.position.set(Math.cos(a) * 0.1, 0.52, Math.sin(a) * 0.1);
+      lf.rotation.z = Math.cos(a) * 0.32;
+      lf.rotation.x = Math.sin(a) * 0.32;
+      ep.add(lf);
+    }
+    prizeHall.add(ep);
+  }
+
+  // Iconic Tall Vertical Glowing Neon "PACHINKO ↓" Sign (#dd3183 magenta + #fce27c yellow arrow + 3D marquee chasing bulbs!)
   const pachinkoSignTex = makeNeonSignTexture({
     width: 256,
     height: 768,
-    bg: '#5c144a',
-    border: '#ff42b0',
+    bg: '#b8206c',
+    border: '#ff52b8',
     lines: [
-      { text: 'パチンコ', color: '#ffe878', size: 44, y: 78 },
+      { text: 'パチンコ', color: '#fce27c', size: 44, y: 78 },
       { text: 'P', color: '#ffffff', size: 54, y: 158 },
       { text: 'A', color: '#ffffff', size: 54, y: 214 },
       { text: 'C', color: '#ffffff', size: 54, y: 270 },
@@ -1750,23 +1945,42 @@ function buildTokyoAlleyAndStreet(maxAniso: number): THREE.Group {
   const pachinkoSignMat = new THREE.MeshStandardMaterial({
     map: pachinkoSignTex,
     emissiveMap: pachinkoSignTex,
-    emissive: '#ff88d0',
-    emissiveIntensity: 1.25,
-    roughness: 0.2,
+    emissive: '#ff64b8',
+    emissiveIntensity: 1.35,
+    roughness: 0.18,
   });
   const pachinkoSign = new THREE.Mesh(
-    new THREE.BoxGeometry(0.28, 4.8, 1.45),
+    new THREE.BoxGeometry(0.30, 4.85, 1.48),
     [
       pachinkoSignMat,
       pachinkoSignMat,
-      new THREE.MeshStandardMaterial({ color: '#2b142c' }),
-      new THREE.MeshStandardMaterial({ color: '#2b142c' }),
+      new THREE.MeshStandardMaterial({ color: '#3a1432' }),
+      new THREE.MeshStandardMaterial({ color: '#3a1432' }),
       pachinkoSignMat,
       pachinkoSignMat,
     ],
   );
   pachinkoSign.position.set(2.35, 5.4, 1.05);
   prizeHall.add(pachinkoSign);
+
+  // Steel mounting brackets connecting PACHINKO sign to facade + warm-white marquee bulbs along vertical edges
+  const bracketMat = rcMat('metal', { color: '#283044' }, 1, maxAniso);
+  for (const by of [3.5, 5.4, 7.2]) {
+    const br = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.12, 0.72), bracketMat);
+    br.position.set(2.35, by, 0.18);
+    prizeHall.add(br);
+  }
+  const marqueeBulbGeo = new THREE.SphereGeometry(0.042, 8, 6);
+  const marqueeBulbMat = new THREE.MeshBasicMaterial({ color: '#fff4cc' });
+  for (let bi = 0; bi < 12; bi++) {
+    const by = 3.2 + bi * 0.4;
+    for (const bx of [2.19, 2.51]) {
+      const bulb = new THREE.Mesh(marqueeBulbGeo, marqueeBulbMat);
+      bulb.position.set(bx, by, 1.80);
+      bulb.userData.noOutline = true;
+      prizeHall.add(bulb);
+    }
+  }
 
   // Soft magenta neon halo around the PACHINKO sign
   const neonHalo = new THREE.Mesh(
@@ -1776,10 +1990,10 @@ function buildTokyoAlleyAndStreet(maxAniso: number): THREE.Group {
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      opacity: 0.45,
+      opacity: 0.38,
     }),
   );
-  neonHalo.position.set(2.35, 5.4, 1.85);
+  neonHalo.position.set(2.35, 5.4, 1.88);
   prizeHall.add(neonHalo);
 
   root.add(prizeHall);
@@ -1924,6 +2138,7 @@ function buildTokyoAlleyAndStreet(maxAniso: number): THREE.Group {
 function buildPachinkoHallAndCounter(maxAniso: number): THREE.Group {
   const root = new THREE.Group();
   const carpetTex = makeCrimsonDiamondCarpetTexture(maxAniso);
+  const redGlowTex = makeGlowSpriteTexture('#ff362a');
 
   // ===== ZONE A: Pachinko Parlor Aisle (centered at x = 23, z = -14..4) =====
   const parlor = new THREE.Group();
@@ -1934,7 +2149,7 @@ function buildPachinkoHallAndCounter(maxAniso: number): THREE.Group {
     new THREE.MeshStandardMaterial({
       map: carpetTex,
       color: 0xffffff,
-      roughness: 0.84,
+      roughness: 0.86,
     }),
   );
   floor.rotation.x = -Math.PI / 2;
@@ -1942,46 +2157,54 @@ function buildPachinkoHallAndCounter(maxAniso: number): THREE.Group {
   floor.receiveShadow = true;
   parlor.add(floor);
 
-  // Warm cream ceiling + blazing central recessed fluorescent light strip!
+  // Warm cream ceiling (#dfcaa6 -> Ref 02 #ccad88) + twin bright recessed fluorescent light strips!
   const ceiling = new THREE.Mesh(
     new THREE.PlaneGeometry(7.6, 22),
-    new THREE.MeshStandardMaterial({ color: '#e6d8be', roughness: 0.78 }),
+    new THREE.MeshStandardMaterial({
+      color: '#e8d4b4',
+      emissive: '#d4b890',
+      emissiveIntensity: 0.38,
+      roughness: 0.68,
+    }),
   );
   ceiling.rotation.x = Math.PI / 2;
   ceiling.position.y = 3.45;
   parlor.add(ceiling);
 
-  const lightStrip = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.68, 20.5),
-    new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      emissive: '#fff4d6',
-      emissiveIntensity: 1.8,
-    }),
-  );
-  lightStrip.rotation.x = Math.PI / 2;
-  lightStrip.position.y = 3.43;
-  parlor.add(lightStrip);
+  const stripMat = new THREE.MeshStandardMaterial({
+    color: '#ffffff',
+    emissive: '#fff4dc',
+    emissiveIntensity: 1.45,
+  });
+  const stripFrameMat = rcMat('metal', { color: '#b8a892' }, 1, maxAniso);
+  for (const sx of [-0.42, 0.42]) {
+    const strip = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 20.5), stripMat);
+    strip.rotation.x = Math.PI / 2;
+    strip.position.set(sx, 3.43, 0);
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.04, 20.6), stripFrameMat);
+    frame.position.set(sx, 3.45, 0);
+    parlor.add(strip, frame);
+  }
 
   // Back wall closing vanishing point
   const endWall = new THREE.Mesh(
     new THREE.PlaneGeometry(7.6, 3.6),
-    new THREE.MeshStandardMaterial({ color: '#dfd2b8', roughness: 0.78 }),
+    new THREE.MeshStandardMaterial({ color: '#dec9a8', roughness: 0.74 }),
   );
   endWall.position.set(0, 1.8, -10.8);
   parlor.add(endWall);
 
-  // Double rows of illuminated Pachinko machines + glossy red swivel stools!
+  // Double rows of illuminated Pachinko machines + glossy mushroom-dome red swivel stools!
   const variants: Array<'777' | 'ocean' | 'gold'> = ['777', 'ocean', 'gold'];
-  const scores = ['795', '396', '512', '804', '219', '640', '910', '448', '777'];
+  const scores = ['918', '686', '512', '804', '219', '640', '910', '448', '777'];
   for (let i = 0; i < 9; i++) {
     const zPos = 5.4 - i * 1.45;
-    const leftMach = buildPachinkoStation(variants[i % 3], scores[i], maxAniso, true);
+    const leftMach = buildPachinkoStation(variants[i % 3], scores[i], maxAniso, true, redGlowTex);
     leftMach.position.set(-2.25, 0, zPos);
     leftMach.rotation.y = Math.PI / 2;
     parlor.add(leftMach);
 
-    const rightMach = buildPachinkoStation(variants[(i + 1) % 3], scores[(i + 3) % scores.length], maxAniso, true);
+    const rightMach = buildPachinkoStation(variants[(i + 1) % 3], scores[(i + 3) % scores.length], maxAniso, true, redGlowTex);
     rightMach.position.set(2.25, 0, zPos);
     rightMach.rotation.y = -Math.PI / 2;
     parlor.add(rightMach);
@@ -2093,44 +2316,49 @@ function buildPachinkoHallAndCounter(maxAniso: number): THREE.Group {
   welMat.position.set(-2.6, 0.018, -2.5);
   counterRoom.add(tySign, autoDoor, welMat);
 
-  // Back-wall "PRIZE COUNTER" sign + backlit tiered prize shelves!
+  // Back-wall bold red-and-white "PRIZE COUNTER / 景品カウンター" header (Ref 04 & Ref 05 exact!)
   const pcTex = makeSimpleCardTexture(
     512,
-    128,
+    136,
     '#fffaf0',
-    '#5e3b24',
+    '#d62822',
     [
-      { text: 'PRIZE COUNTER', color: '#2b1c18', size: 54, y: 52 },
-      { text: '景品カウンター', color: '#a84830', size: 24, y: 96 },
+      { text: 'PRIZE COUNTER', color: '#2b1c18', size: 52, y: 52 },
+      { text: '景品カウンター', color: '#d62822', size: 26, y: 100 },
     ],
     maxAniso,
   );
   const pcSign = new THREE.Mesh(
-    new THREE.BoxGeometry(4.4, 0.92, 0.14),
+    new THREE.BoxGeometry(4.45, 0.94, 0.14),
     new THREE.MeshStandardMaterial({
       map: pcTex,
       emissiveMap: pcTex,
       emissive: '#fff4da',
-      emissiveIntensity: 0.35,
+      emissiveIntensity: 0.42,
     }),
   );
   pcSign.position.set(1.25, 3.02, -3.18);
-  counterRoom.add(pcSign);
+  const pcRedBar = new THREE.Mesh(
+    new THREE.BoxGeometry(4.48, 0.10, 0.16),
+    rcMat('plastic', { color: '#d62822', roughness: 0.25 }),
+  );
+  pcRedBar.position.set(1.25, 2.52, -3.17);
+  counterRoom.add(pcSign, pcRedBar);
 
-  // Glowing shelf backpanel + 3 wood shelves packed with colorful snacks, shampoo, & plush bears!
+  // Glowing shelf backpanel + 3 wood shelves packed with varied outlined snacks, tubes, shampoo & plush bears!
   const shelfGlow = new THREE.Mesh(
     new THREE.PlaneGeometry(4.2, 2.2),
     new THREE.MeshStandardMaterial({
-      color: '#fff8e4',
-      emissive: '#ffdf9a',
-      emissiveIntensity: 0.55,
+      color: '#fff8e8',
+      emissive: '#ffe4aa',
+      emissiveIntensity: 0.48,
     }),
   );
   shelfGlow.position.set(1.25, 1.48, -3.22);
   counterRoom.add(shelfGlow);
 
-  const woodMat = rcMat('wood', { color: '#8f5830' }, 1, maxAniso);
-  const prizeCols = ['#e85848', '#48b896', '#f2be44', '#54a2e8', '#e678a8', '#f5d292'];
+  const woodMat = rcMat('wood', { color: '#9c6234' }, 1, maxAniso);
+  const prizeCols = ['#e84a3c', '#3cb496', '#f2be44', '#4e9de6', '#e672a4', '#f5d292'];
   const shelvesG = tagEditable(new THREE.Group(), 'prop:prize_shelves', 'Prize Display Shelves', 'prop', 'wood');
   for (let row = 0; row < 3; row++) {
     const sy = 1.05 + row * 0.54;
@@ -2139,67 +2367,142 @@ function buildPachinkoHallAndCounter(maxAniso: number): THREE.Group {
     shelvesG.add(plank);
     for (let item = 0; item < 11; item++) {
       const col = prizeCols[(row * 5 + item) % prizeCols.length];
-      const box = new THREE.Mesh(
-        new THREE.BoxGeometry(0.24, 0.32, 0.18),
-        rcMat('plastic', { color: col, roughness: 0.38 }),
-      );
-      box.position.set(-0.65 + item * 0.38, sy + 0.19, -3.02);
-      shelvesG.add(box);
+      const ix = -0.65 + item * 0.38;
+      if ((row + item) % 3 === 0) {
+        // Cylindrical snack / chip tube
+        const tube = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.085, 0.085, 0.34, 12),
+          rcMat('plastic', { color: col, roughness: 0.28 }),
+        );
+        tube.position.set(ix, sy + 0.20, -3.02);
+        shelvesG.add(tube);
+      } else if ((row + item) % 3 === 1) {
+        // Tall snack box
+        const box = new THREE.Mesh(
+          new THREE.BoxGeometry(0.24, 0.34, 0.16),
+          rcMat('paper', { color: col, roughness: 0.45 }),
+        );
+        box.position.set(ix, sy + 0.20, -3.02);
+        shelvesG.add(box);
+      } else {
+        // Mini plush bear / round canister
+        const bearBody = new THREE.Mesh(
+          new THREE.SphereGeometry(0.11, 10, 8),
+          rcMat('fabric', { color: col }),
+        );
+        bearBody.position.set(ix, sy + 0.14, -3.02);
+        const bearHead = new THREE.Mesh(
+          new THREE.SphereGeometry(0.08, 10, 8),
+          rcMat('fabric', { color: col }),
+        );
+        bearHead.position.set(ix, sy + 0.29, -3.02);
+        shelvesG.add(bearBody, bearHead);
+      }
     }
   }
   counterRoom.add(shelvesG);
 
-  // Front Glass & Wood Prize Counter + Glowing Display Case (CHIPS / COOKIES) + Cash Register!
+  // Real 3D Glass-Front Prize Showcase Counter with diagonal glass sheen & outlined prizes inside (Ref 04 & 05!)
   const counterDeskG = tagEditable(new THREE.Group(), 'arch:prize_counter_desk', 'Prize Counter Desk', 'architecture', 'wood');
   counterDeskG.position.set(1.15, 0, -1.1);
-  const counterBase = new THREE.Mesh(applyMetricWorldUVs(new THREE.BoxGeometry(3.8, 0.68, 0.85), 1.1), woodMat);
-  counterBase.position.set(0, 0.34, 0);
-  counterBase.castShadow = true;
-  counterBase.receiveShadow = true;
-  const kickPlate = new THREE.Mesh(new THREE.BoxGeometry(3.82, 0.08, 0.87), rcMat('brass', { color: '#c89b44' }));
-  kickPlate.position.set(0, 0.04, 0);
-  counterDeskG.add(counterBase, kickPlate);
 
-  const glassCaseTex = makeSimpleCardTexture(
-    512,
-    192,
-    '#2c2224',
-    '#d8a862',
-    [
-      { text: 'CHIPS    ·    COOKIES    ·    CHOCO', color: '#ffe578', size: 28, y: 52 },
-      { text: 'PRIZE DISPLAY', color: '#ffffff', size: 32, y: 128 },
-    ],
-    maxAniso,
-  );
-  const glassFront = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.45, 0.54),
+  // Back & side wooden cabinet enclosure + lower brass plinth
+  const counterBack = new THREE.Mesh(applyMetricWorldUVs(new THREE.BoxGeometry(3.84, 0.68, 0.14), 1.0), woodMat);
+  counterBack.position.set(0, 0.34, -0.36);
+  const counterBottom = new THREE.Mesh(applyMetricWorldUVs(new THREE.BoxGeometry(3.84, 0.14, 0.86), 1.0), woodMat);
+  counterBottom.position.set(0, 0.07, 0);
+  const counterSideL = new THREE.Mesh(applyMetricWorldUVs(new THREE.BoxGeometry(0.12, 0.68, 0.86), 1.0), woodMat);
+  counterSideL.position.set(-1.86, 0.34, 0);
+  const counterSideR = new THREE.Mesh(applyMetricWorldUVs(new THREE.BoxGeometry(0.12, 0.68, 0.86), 1.0), woodMat);
+  counterSideR.position.set(1.86, 0.34, 0);
+  const kickPlate = new THREE.Mesh(new THREE.BoxGeometry(3.88, 0.07, 0.89), rcMat('brass', { color: '#d4a64c' }));
+  kickPlate.position.set(0, 0.035, 0);
+
+  // Warm backlit showcase interior + middle display shelf + 3D prizes inside the glass case!
+  const caseBackPanel = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.6, 0.56),
     new THREE.MeshStandardMaterial({
-      map: glassCaseTex,
-      emissiveMap: glassCaseTex,
-      emissive: '#ffcf70',
-      emissiveIntensity: 0.4,
-      roughness: 0.15,
+      color: '#f5e4c8',
+      emissive: '#f2c988',
+      emissiveIntensity: 0.35,
+      roughness: 0.55,
     }),
   );
-  glassFront.position.set(0, 0.35, 0.435);
-  counterDeskG.add(glassFront);
+  caseBackPanel.position.set(0, 0.41, -0.28);
+  const caseMidShelf = new THREE.Mesh(
+    new THREE.BoxGeometry(3.6, 0.035, 0.62),
+    rcMat('wood', { color: '#c48a4c' }, 1, maxAniso),
+  );
+  caseMidShelf.position.set(0, 0.38, 0.02);
+  counterDeskG.add(counterBack, counterBottom, counterSideL, counterSideR, kickPlate, caseBackPanel, caseMidShelf);
 
-  // Sleek countertop + white cash register + blue shampoo bottle prop on counter!
+  // Varied 3D prizes displayed inside the glass showcase (chips, cookies, chocolate, gold tokens!)
+  const casePrizes: Array<{ x: number; y: number; w: number; h: number; col: string; cyl?: boolean }> = [
+    { x: -1.45, y: 0.24, w: 0.26, h: 0.20, col: '#e8523e' },
+    { x: -1.05, y: 0.24, w: 0.14, h: 0.22, col: '#f2be44', cyl: true },
+    { x: -0.68, y: 0.24, w: 0.28, h: 0.18, col: '#48a8e6' },
+    { x: -0.25, y: 0.24, w: 0.24, h: 0.20, col: '#58b878' },
+    { x: 0.22, y: 0.24, w: 0.28, h: 0.18, col: '#d872a8' },
+    { x: 0.72, y: 0.24, w: 0.14, h: 0.22, col: '#e84848', cyl: true },
+    { x: 1.18, y: 0.24, w: 0.30, h: 0.19, col: '#f4c852' },
+    { x: -1.35, y: 0.51, w: 0.28, h: 0.20, col: '#f2c852' },
+    { x: -0.82, y: 0.51, w: 0.24, h: 0.22, col: '#e85a48' },
+    { x: -0.28, y: 0.51, w: 0.13, h: 0.22, col: '#42b896', cyl: true },
+    { x: 0.22, y: 0.51, w: 0.28, h: 0.18, col: '#689ce8' },
+    { x: 0.80, y: 0.51, w: 0.24, h: 0.20, col: '#e6b858' },
+    { x: 1.32, y: 0.51, w: 0.26, h: 0.18, col: '#d64838' },
+  ];
+  for (const cp of casePrizes) {
+    const geo = cp.cyl
+      ? new THREE.CylinderGeometry(cp.w * 0.5, cp.w * 0.5, cp.h, 12)
+      : new THREE.BoxGeometry(cp.w, cp.h, 0.22);
+    const mesh = new THREE.Mesh(geo, rcMat('plastic', { color: cp.col, roughness: 0.32 }));
+    mesh.position.set(cp.x, cp.y, 0.08);
+    counterDeskG.add(mesh);
+  }
+
+  // Translucent reflective showcase front glass + crisp diagonal glass sheen streaks (Ref 04/05 iconic glass look!)
+  const showcaseGlass = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.62, 0.54),
+    rcMat('glass', { color: '#fff2dc', opacity: 0.22, clearcoat: 1.0, roughness: 0.04 }),
+  );
+  showcaseGlass.position.set(0, 0.41, 0.432);
+  const sheenMat = new THREE.MeshBasicMaterial({
+    color: '#fff6e4',
+    transparent: true,
+    opacity: 0.26,
+    depthWrite: false,
+  });
+  for (const [sx, sw] of [[-1.05, 0.20], [-0.74, 0.08], [0.48, 0.22], [0.82, 0.09]] as const) {
+    const sheen = new THREE.Mesh(new THREE.PlaneGeometry(sw, 0.50), sheenMat);
+    sheen.position.set(sx, 0.41, 0.436);
+    sheen.rotation.z = -0.52;
+    counterDeskG.add(sheen);
+  }
+  counterDeskG.add(showcaseGlass);
+
+  // Sleek countertop + white cash register + blue shampoo bottle + shiny gold token bars on counter!
   const counterTop = new THREE.Mesh(
     applyMetricWorldUVs(new THREE.BoxGeometry(3.96, 0.08, 0.94), 1.0),
-    rcMat('paint', { color: '#faf4e6', roughness: 0.28 }),
+    rcMat('paint', { color: '#faf4e6', roughness: 0.26 }),
   );
   counterTop.position.set(0, 0.71, 0);
   const register = new THREE.Mesh(
     new THREE.BoxGeometry(0.42, 0.24, 0.36),
-    rcMat('plastic', { color: '#eef2f8', roughness: 0.32 }),
+    rcMat('plastic', { color: '#eef2f8', roughness: 0.30 }),
   );
   register.position.set(1.05, 0.86, 0);
   const counterShampoo = new THREE.Mesh(
     new THREE.CylinderGeometry(0.055, 0.06, 0.22, 12),
-    rcMat('plastic', { color: '#39a8e8', roughness: 0.22 }),
+    rcMat('plastic', { color: '#39a8e8', roughness: 0.20 }),
   );
   counterShampoo.position.set(-0.85, 0.85, 0.15);
+  const goldTokenMat = rcMat('brass', { color: '#f5cb52', roughness: 0.18, metalness: 0.92 });
+  for (let ti = 0; ti < 3; ti++) {
+    const tokenBar = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.025, 0.065), goldTokenMat);
+    tokenBar.position.set(-0.15 + ti * 0.14, 0.765, 0.18);
+    counterDeskG.add(tokenBar);
+  }
   counterDeskG.add(counterTop, register, counterShampoo);
   counterRoom.add(counterDeskG);
 
@@ -2315,6 +2618,8 @@ export function buildAllEnvironmentKits(
   if (hasTokyo || hasPachinko) {
     if (hasTokyo) root.add(buildTokyoAlleyAndStreet(maxAniso));
     if (hasPachinko) root.add(buildPachinkoHallAndCounter(maxAniso));
+    ensureMetricUVsOnGroup(root, 1.6);
+    applyRickInkOutlines(root, { color: '#1b131e', opacity: 0.78, thresholdAngle: 28 });
     return root;
   }
 
@@ -2534,5 +2839,6 @@ export function buildAllEnvironmentKits(
   }
 
   ensureMetricUVsOnGroup(root, 1.6);
+  applyRickInkOutlines(root, { color: '#1b131e', opacity: 0.76, thresholdAngle: 28 });
   return root;
 }

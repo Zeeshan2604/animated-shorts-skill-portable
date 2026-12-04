@@ -16,6 +16,8 @@ import {
   editSelectedPartWithAI,
   generateOrRefineScript,
   generateProjectCode,
+  preflightVideoCreation,
+  researchGapsOnline,
   runSpecializedAgent,
   testGeminiConnection,
 } from './server/geminiService';
@@ -462,13 +464,73 @@ app.post('/api/ai/script', async (req, res) => {
   }
 });
 
+app.post('/api/ai/preflight', async (req, res) => {
+  try {
+    const { projectId, script, moodPrompt, attachments } = req.body as {
+      projectId?: string;
+      script?: string;
+      moodPrompt?: string;
+      attachments?: AttachedFileRef[];
+    };
+    const detail = projectId ? getProjectDetail(projectId) : null;
+    const effectiveScript = script?.trim() || detail?.meta.script || '';
+    if (!effectiveScript) {
+      res.status(400).json({ error: 'Please write a script before running the library & engine check.' });
+      return;
+    }
+    const audit = await preflightVideoCreation({
+      script: effectiveScript,
+      moodPrompt,
+      selectedCast: detail?.meta.cast,
+      selectedKits: detail?.meta.kits,
+      attachments,
+    });
+    res.json(audit);
+  } catch (err) {
+    res.status(500).json({ error: errMessage(err) });
+  }
+});
+
+app.post('/api/ai/research-gaps', async (req, res) => {
+  try {
+    const { script, moodPrompt, queries } = req.body as {
+      script?: string;
+      moodPrompt?: string;
+      queries?: string[];
+    };
+    if (!script?.trim()) {
+      res.status(400).json({ error: 'Script is required for online research.' });
+      return;
+    }
+    const result = await researchGapsOnline({
+      script: script.trim(),
+      moodPrompt,
+      queries: Array.isArray(queries) ? queries : [],
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: errMessage(err) });
+  }
+});
+
 app.post('/api/ai/generate-code', async (req, res) => {
   try {
-    const { projectId, extraPrompt, autoEstimateTimeline, attachments } = req.body as {
+    const {
+      projectId,
+      extraPrompt,
+      autoEstimateTimeline,
+      attachments,
+      userAnswers,
+      researchContext,
+      researchSources,
+    } = req.body as {
       projectId?: string;
       extraPrompt?: string;
       autoEstimateTimeline?: boolean;
       attachments?: AttachedFileRef[];
+      userAnswers?: Record<string, string>;
+      researchContext?: string;
+      researchSources?: Array<{ title: string; uri: string }>;
     };
     if (!projectId) {
       res.status(400).json({ error: 'projectId is required.' });
@@ -489,6 +551,9 @@ app.post('/api/ai/generate-code', async (req, res) => {
       currentFiles: detail.files,
       extraPrompt,
       attachments,
+      userAnswers,
+      researchContext,
+      researchSources,
     });
     const updated = saveProjectFiles(
       projectId,

@@ -26,6 +26,7 @@ interface SettingsModalProps {
 }
 
 const GEMINI_MODELS = [
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (Recommended)' },
   { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Fast & Balanced)' },
   { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (Complex Scripts & Code)' },
   { id: 'gemini-3-flash-preview', label: 'Gemini 3 Flash Preview' },

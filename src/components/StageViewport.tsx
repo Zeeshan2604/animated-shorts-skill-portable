@@ -155,6 +155,7 @@ function captureBaseState(root: THREE.Object3D) {
       obj.userData.baseScale = [obj.scale.x, obj.scale.y, obj.scale.z];
     }
     if (obj instanceof THREE.Mesh) {
+      if (obj.userData?.isPlanarReflector || obj.userData?.isInkOutline) return;
       const m = obj.material;
       if (
         !Array.isArray(m) &&
@@ -233,6 +234,7 @@ function applyEnvironmentOverrides(
 
     obj.traverse((child) => {
       if (!(child instanceof THREE.Mesh)) return;
+      if (child.userData?.isPlanarReflector || child.userData?.isInkOutline) return;
       if (child !== obj && typeof child.userData?.editableId === 'string') return;
       const m = child.material;
       if (
@@ -429,15 +431,22 @@ export const StageViewport: React.FC<StageViewportProps> = ({
   }, [timeline, shot.name]);
 
   const caption = useMemo(
-    () => getCaptionAtFrame(timeline, frame),
-    [timeline, frame],
+    () => getCaptionAtFrame(timeline, frame, playing ? 0 : 0.25),
+    [timeline, frame, playing],
   );
 
   // Active word index inside the caption line for Rick's Clips bold word-pop animation
   const activeWordText = useMemo(() => {
     const found = timeline.words.find((w) => rt >= w[1] && rt <= w[2] + 0.08);
-    return found ? found[0] : '';
-  }, [timeline.words, rt]);
+    if (found) return found[0];
+    if (!playing) {
+      const upcoming = timeline.words.find(
+        (w) => w[1] >= rt && w[1] <= rt + 0.25,
+      );
+      if (upcoming) return upcoming[0];
+    }
+    return '';
+  }, [timeline.words, rt, playing]);
 
   const tod = useMemo(() => getTodAtSeconds(look, rt), [look, rt]);
   const isTokyo = useMemo(
@@ -445,23 +454,32 @@ export const StageViewport: React.FC<StageViewportProps> = ({
     [kits],
   );
 
-  // Active lighting config: user's saved sceneEdits.lighting or calibrated Rick's Clips default
+  // Active lighting config: user's saved sceneEdits.lighting or calibrated Rick's Clips shot-aware default
   const effectiveLighting = useMemo<SceneLightingConfig>(() => {
     if (sceneEdits.lighting) return sceneEdits.lighting;
+    const isInteriorShot =
+      shot.name.includes('parlor') ||
+      shot.name.includes('prize') ||
+      shot.name.includes('counter');
     const lc = getLightingColors(tod, lightTier, kits, shot.name);
-    const presetId = defaultPresetForTod(tod, isTokyo);
+    const presetId = defaultPresetForTod(tod, isTokyo, isInteriorShot);
     const practicals = (lc.practicals ?? []).map((p, idx) => ({
       id: `practical_${idx}`,
-      name:
-        idx === 0
+      name: isInteriorShot
+        ? `Interior Overhead Light ${idx + 1}`
+        : idx === 0
           ? 'Exchange Window Glow'
           : idx === 1
-            ? 'Alley Neon Accent'
-            : `Scene Practical ${idx + 1}`,
+            ? 'Alley Purple Neon Spill'
+            : idx === 2
+              ? 'PACHINKO Magenta Sign'
+              : idx === 3
+                ? 'Prize Hall Entrance'
+                : 'Izakaya Lantern',
       enabled: true,
       pos: [...p.position] as [number, number, number],
       color: p.color,
-      intensity: Math.min(2.2, p.intensity * 0.72), // calibrated, never blown-out hotspot
+      intensity: Math.min(5.8, p.intensity),
       distance: p.distance,
     }));
     return createLightingConfig(presetId, practicals);
@@ -792,6 +810,44 @@ export const StageViewport: React.FC<StageViewportProps> = ({
       composer.addPass(new OutputPass());
     }
 
+    // Procedural Rick's Clips Twilight / Sky Gradient Dome (exact #0c2050 zenith -> #1b3c79 horizon at night)
+    const skyDomeMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTopColor: { value: new THREE.Color('#0c2050') },
+        uHorizonColor: { value: new THREE.Color('#1b3c79') },
+        uBottomColor: { value: new THREE.Color('#101a37') },
+      },
+      vertexShader: /* glsl */ `
+        varying vec3 vWorldPos;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uTopColor;
+        uniform vec3 uHorizonColor;
+        uniform vec3 uBottomColor;
+        varying vec3 vWorldPos;
+        void main() {
+          vec3 dir = normalize(vWorldPos);
+          float h = dir.y;
+          vec3 col = h >= 0.0
+            ? mix(uHorizonColor, uTopColor, pow(clamp(h * 1.45, 0.0, 1.0), 0.72))
+            : mix(uHorizonColor, uBottomColor, clamp(-h * 3.0, 0.0, 1.0));
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+    });
+    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(96, 24, 16), skyDomeMat);
+    skyDome.userData.noOutline = true;
+    skyDome.raycast = () => {};
+    scene.add(skyDome);
+
     const envGroup = new THREE.Group();
     const dynamicGroup = new THREE.Group();
     scene.add(envGroup, dynamicGroup);
@@ -1066,6 +1122,22 @@ export const StageViewport: React.FC<StageViewportProps> = ({
       scene.background = new THREE.Color(L.fogColor);
       scene.fog = new THREE.Fog(L.fogColor, L.fogNear, Math.max(L.fogNear + 4, L.fogFar));
 
+      // Update sky gradient dome palette & hide indoors so rooms stay clean warm cream
+      skyDome.visible = !isInterior;
+      if (desiredSky === 'night') {
+        skyDomeMat.uniforms.uTopColor.value.set('#0c2050');
+        skyDomeMat.uniforms.uHorizonColor.value.set('#1b3c79');
+        skyDomeMat.uniforms.uBottomColor.value.set('#101a37');
+      } else if (desiredSky === 'golden') {
+        skyDomeMat.uniforms.uTopColor.value.set('#4464a4');
+        skyDomeMat.uniforms.uHorizonColor.value.set('#e8ab7c');
+        skyDomeMat.uniforms.uBottomColor.value.set('#543942');
+      } else {
+        skyDomeMat.uniforms.uTopColor.value.set('#4c8ad4');
+        skyDomeMat.uniforms.uHorizonColor.value.set('#c8e4ff');
+        skyDomeMat.uniforms.uBottomColor.value.set('#7a8ea4');
+      }
+
       hemiLight.color.set(L.skyColor);
       hemiLight.groundColor.set(L.groundColor);
       hemiLight.intensity = L.hemiIntensity;
@@ -1156,6 +1228,13 @@ export const StageViewport: React.FC<StageViewportProps> = ({
         isDraggingGizmo ? transformControls.object ?? null : null,
         requestRender,
       );
+
+      // Toggle outdoor wet-pavement Reflector off during indoor shots so interior rooms pay zero reflection pass cost
+      envGroup.traverse((obj) => {
+        if (obj.userData?.outdoorOnlyReflector) {
+          obj.visible = !isInterior;
+        }
+      });
 
       // 3. Camera placement
       orbitControls.enabled = s.isFreeOrbit && !isDraggingGizmo;
@@ -1348,6 +1427,8 @@ export const StageViewport: React.FC<StageViewportProps> = ({
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       selectionBox.dispose();
+      skyDome.geometry.dispose();
+      skyDomeMat.dispose();
       disposeObject3D(envGroup);
       disposeObject3D(dynamicGroup);
       builders.dispose();
@@ -1624,9 +1705,9 @@ export const StageViewport: React.FC<StageViewportProps> = ({
           )}
 
           {/* Bold Outlined Rick's Clips Captions with active-word pop */}
-          {viewMode === 'shot' && showCaptions && caption && (
+          {showCaptions && caption && (
             <div
-              className="pointer-events-none absolute right-0 left-0 px-4 text-center"
+              className="pointer-events-none absolute right-0 left-0 z-10 px-4 text-center"
               style={{ top: '76%', transform: 'translateY(-50%)' }}
               data-testid="stage-caption"
             >

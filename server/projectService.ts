@@ -19,7 +19,17 @@ import {
 } from '../src/utils/studioParser';
 import { syncCharacterPosInStageCode } from '../src/utils/sceneEdits';
 
-export const WORKSPACE_ROOT = process.cwd();
+export function resolveWorkspaceRoot(): string {
+  const portableDir =
+    process.env.STUDIO_PORTABLE_DIR?.trim() ||
+    process.env.PORTABLE_EXECUTABLE_DIR?.trim();
+  if (portableDir && fs.existsSync(portableDir)) {
+    return path.resolve(portableDir);
+  }
+  return process.cwd();
+}
+
+export const WORKSPACE_ROOT = resolveWorkspaceRoot();
 export const STUDIO_ROOT = path.join(WORKSPACE_ROOT, 'studio');
 export const VIDEOS_DIR = path.join(STUDIO_ROOT, 'src', 'videos');
 export const TEMPLATE_DIR = path.join(VIDEOS_DIR, '_template');

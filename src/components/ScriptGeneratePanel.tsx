@@ -1,7 +1,30 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Mic, Sparkles, Upload } from 'lucide-react';
-import type { AttachedFileRef, ProjectDetail } from '../types/studio';
+import {
+  AlertTriangle,
+  BookOpen,
+  CheckCircle2,
+  ExternalLink,
+  Globe,
+  Loader2,
+  Mic,
+  Sparkles,
+  Upload,
+} from 'lucide-react';
+import { studioApi } from '../api/studioApi';
+import type {
+  AttachedFileRef,
+  OnlineResearchResult,
+  OnlineResearchSource,
+  PreflightAuditResult,
+  ProjectDetail,
+} from '../types/studio';
 import { FileAttachmentBar } from './FileAttachmentBar';
+
+export interface GenerateSceneOptions {
+  userAnswers?: Record<string, string>;
+  researchContext?: string;
+  researchSources?: OnlineResearchSource[];
+}
 
 interface ScriptGeneratePanelProps {
   project: ProjectDetail;
@@ -11,6 +34,7 @@ interface ScriptGeneratePanelProps {
     script: string,
     moodPrompt: string,
     attachments: AttachedFileRef[],
+    options?: GenerateSceneOptions,
   ) => Promise<void>;
   onUploadVoice: (file: File) => Promise<void>;
 }
@@ -25,11 +49,26 @@ export const ScriptGeneratePanel: React.FC<ScriptGeneratePanelProps> = ({
   const [script, setScript] = useState(project.meta.script);
   const [moodPrompt, setMoodPrompt] = useState('');
   const [attachments, setAttachments] = useState<AttachedFileRef[]>([]);
+  const [checkingLibrary, setCheckingLibrary] = useState(false);
+  const [preflight, setPreflight] = useState<PreflightAuditResult | null>(null);
+  const [preflightError, setPreflightError] = useState<string | null>(null);
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [researching, setResearching] = useState(false);
+  const [research, setResearch] = useState<OnlineResearchResult | null>(null);
+  const [researchError, setResearchError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setScript(project.meta.script);
   }, [project.id, project.meta.script]);
+
+  useEffect(() => {
+    setPreflight(null);
+    setPreflightError(null);
+    setAnswers({});
+    setResearch(null);
+    setResearchError(null);
+  }, [project.id]);
 
   const wordCount = script
     .replace(/\[[^\]]+\]/g, ' ')
@@ -37,7 +76,76 @@ export const ScriptGeneratePanel: React.FC<ScriptGeneratePanelProps> = ({
     .split(/\s+/)
     .filter(Boolean).length;
   const estSec = Math.max(1, Math.round(wordCount / 2.8));
-  const isBusy = Boolean(busyAction);
+  const isBusy = Boolean(busyAction) || checkingLibrary || researching;
+
+  const runPreflightCheck = async (autoGenerateIfReady: boolean) => {
+    if (!script.trim()) return;
+    setCheckingLibrary(true);
+    setPreflightError(null);
+    setResearchError(null);
+    try {
+      const audit = await studioApi.preflightVideo({
+        projectId: project.id,
+        script,
+        moodPrompt,
+        attachments: attachments.length > 0 ? attachments : undefined,
+      });
+      setPreflight(audit);
+      setAnswers({});
+      setResearch(null);
+
+      if (autoGenerateIfReady && audit.readyToGenerate && audit.gaps.length === 0) {
+        setCheckingLibrary(false);
+        await onGenerateScene(script, moodPrompt, attachments);
+        return;
+      }
+    } catch (err) {
+      setPreflightError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCheckingLibrary(false);
+    }
+  };
+
+  const handleSearchOnline = async (customQueries?: string[]) => {
+    if (!script.trim()) return;
+    setResearching(true);
+    setResearchError(null);
+    try {
+      const queries =
+        customQueries && customQueries.length > 0
+          ? customQueries
+          : (preflight?.gaps ?? [])
+              .map((g) => g.searchQuery || `${g.item}: ${g.question}`)
+              .filter(Boolean);
+      const res = await studioApi.researchGaps({
+        script,
+        moodPrompt,
+        queries,
+      });
+      setResearch(res);
+    } catch (err) {
+      setResearchError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setResearching(false);
+    }
+  };
+
+  const handleProceedWithAnswers = async () => {
+    const labeledAnswers: Record<string, string> = {};
+    for (const gap of preflight?.gaps ?? []) {
+      const val = (answers[gap.id] || '').trim();
+      if (val) {
+        labeledAnswers[gap.item] = val;
+      } else {
+        labeledAnswers[gap.item] = `Use fallback: ${gap.suggestedFallback}`;
+      }
+    }
+    await onGenerateScene(script, moodPrompt, attachments, {
+      userAnswers: labeledAnswers,
+      researchContext: research?.findings,
+      researchSources: research?.sources,
+    });
+  };
 
   return (
     <div className="space-y-4">
@@ -47,8 +155,9 @@ export const ScriptGeneratePanel: React.FC<ScriptGeneratePanelProps> = ({
         </h2>
         <p className="text-xs leading-relaxed text-slate-400">
           Write your story with <code className="text-slate-300">[shot]</code>{' '}
-          beat markers. Generate builds the PBR 3D set, 2D cut-out characters,
-          camera takes, and timeline.
+          beat markers. Before generating, AI checks all local library rules,
+          guides, and engine kits—and asks you or searches online if anything is
+          missing.
         </p>
       </div>
 
@@ -67,7 +176,10 @@ export const ScriptGeneratePanel: React.FC<ScriptGeneratePanelProps> = ({
         <textarea
           id="studio-script-input"
           value={script}
-          onChange={(e) => setScript(e.target.value)}
+          onChange={(e) => {
+            setScript(e.target.value);
+            if (preflight) setPreflight(null);
+          }}
           onBlur={() => {
             if (script !== project.meta.script) {
               void onSaveScript(script);
@@ -105,20 +217,200 @@ export const ScriptGeneratePanel: React.FC<ScriptGeneratePanelProps> = ({
         helperText="Attach code, screenshots, storyboards, audio, or notes"
       />
 
-      <button
-        type="button"
-        disabled={isBusy || !script.trim()}
-        onClick={() => void onGenerateScene(script, moodPrompt, attachments)}
-        data-testid="generate-scene-btn"
-        className="flex w-full items-center justify-center gap-2 rounded-md bg-amber-500 px-4 py-2.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-amber-400 disabled:opacity-40"
-      >
-        <Sparkles className="h-4 w-4" />
-        <span>
-          {busyAction === 'generate-code'
-            ? 'Generating 3D Set & Animation...'
-            : 'Generate Scene'}
-        </span>
-      </button>
+      <div className="space-y-2">
+        <button
+          type="button"
+          disabled={isBusy || !script.trim()}
+          onClick={() => void runPreflightCheck(true)}
+          data-testid="generate-scene-btn"
+          className="flex w-full items-center justify-center gap-2 rounded-md bg-amber-500 px-4 py-2.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-amber-400 disabled:opacity-40"
+        >
+          {checkingLibrary ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <Sparkles className="h-4 w-4" />
+          )}
+          <span>
+            {checkingLibrary
+              ? 'Checking Library, Guides & Engine...'
+              : busyAction === 'generate-code'
+                ? 'Generating 3D Set & Animation...'
+                : 'Generate Scene'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          disabled={isBusy || !script.trim()}
+          onClick={() => void runPreflightCheck(false)}
+          data-testid="check-library-btn"
+          className="flex w-full items-center justify-center gap-1.5 rounded-md border border-[#232D3F] bg-[#0B0F17] px-3 py-1.5 text-[11px] font-medium text-slate-300 transition-colors hover:border-slate-500 hover:text-white disabled:opacity-40"
+        >
+          <BookOpen className="h-3.5 w-3.5 text-slate-400" />
+          <span>Check Library, Rules &amp; Engine First</span>
+        </button>
+      </div>
+
+      {preflightError && (
+        <p className="rounded-md border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-200">
+          {preflightError}
+        </p>
+      )}
+
+      {/* Pre-Flight Library / Rules / Engine Audit Card */}
+      {preflight && (
+        <div
+          data-testid="preflight-audit-panel"
+          className="space-y-3 rounded-md border border-[#2A3750] bg-[#0F1522] p-3"
+        >
+          <div className="flex items-start gap-2">
+            {preflight.gaps.length === 0 ? (
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+            ) : (
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+            )}
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="text-xs font-semibold text-slate-100">
+                {preflight.gaps.length === 0
+                  ? 'All Library Rules & Assets Ready'
+                  : `Missing ${preflight.gaps.length} Item(s) in Local Library`}
+              </div>
+              <p className="text-[11px] leading-relaxed text-slate-300">
+                {preflight.summary}
+              </p>
+              <div className="text-[10px] text-slate-400">
+                Checked {preflight.checked.guides.length} guides ·{' '}
+                {preflight.checked.charactersCount} characters ·{' '}
+                {preflight.checked.kits.length} kits ·{' '}
+                {preflight.checked.engineModules.length} engine modules
+              </div>
+            </div>
+          </div>
+
+          {preflight.gaps.length > 0 && (
+            <div className="space-y-2.5 border-t border-[#1E2736] pt-2.5">
+              {preflight.gaps.map((gap) => (
+                <div
+                  key={gap.id}
+                  className="space-y-1.5 rounded border border-[#232D3F] bg-[#0B0F17] p-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-amber-300">
+                      {gap.item}
+                    </span>
+                    <span className="text-[10px] uppercase tracking-wider text-slate-400">
+                      {gap.recommendedAction === 'search_online'
+                        ? 'Search Online'
+                        : 'Ask User'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] leading-snug text-slate-300">
+                    {gap.question}
+                  </p>
+                  <p className="text-[10px] text-slate-400">
+                    Fallback: {gap.suggestedFallback}
+                  </p>
+                  <div className="flex items-center gap-1.5 pt-0.5">
+                    <input
+                      type="text"
+                      value={answers[gap.id] ?? ''}
+                      onChange={(e) =>
+                        setAnswers((prev) => ({
+                          ...prev,
+                          [gap.id]: e.target.value,
+                        }))
+                      }
+                      placeholder="Your preference (or leave blank for fallback)..."
+                      aria-label={`Answer for ${gap.item}`}
+                      className="min-w-0 flex-1 rounded border border-[#232D3F] bg-[#131924] px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
+                    />
+                    {gap.searchQuery && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleSearchOnline([gap.searchQuery!])}
+                        title="Search the web for this item"
+                        className="flex shrink-0 items-center gap-1 rounded border border-sky-500/40 bg-sky-500/10 px-2 py-1 text-[10px] font-medium text-sky-300 hover:bg-sky-500/20 disabled:opacity-40"
+                      >
+                        <Globe className="h-3 w-3" />
+                        <span>Search</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+
+              {/* Online Research Action + Results */}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => void handleSearchOnline()}
+                  data-testid="search-online-gaps-btn"
+                  className="flex items-center gap-1.5 rounded-md border border-sky-500/50 bg-sky-500/10 px-2.5 py-1.5 text-[11px] font-medium text-sky-300 transition-colors hover:bg-sky-500/20 disabled:opacity-40"
+                >
+                  {researching ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Globe className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {researching ? 'Searching Online...' : 'Search Online'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => void handleProceedWithAnswers()}
+                  data-testid="proceed-generate-btn"
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-amber-500 px-3 py-1.5 text-[11px] font-semibold text-slate-950 transition-colors hover:bg-amber-400 disabled:opacity-40"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>Continue &amp; Generate Scene</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {researchError && (
+            <p className="rounded border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-200">
+              {researchError}
+            </p>
+          )}
+
+          {research && (
+            <div
+              data-testid="online-research-results"
+              className="space-y-1.5 rounded border border-sky-500/30 bg-sky-950/20 p-2.5"
+            >
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sky-300">
+                <Globe className="h-3.5 w-3.5" />
+                <span>Online Research Attached</span>
+              </div>
+              <p className="max-h-28 overflow-y-auto whitespace-pre-wrap text-[11px] leading-relaxed text-slate-200">
+                {research.findings}
+              </p>
+              {research.sources.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {research.sources.slice(0, 4).map((src) => (
+                    <a
+                      key={src.uri}
+                      href={src.uri}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 rounded border border-sky-500/30 bg-[#0B0F17] px-1.5 py-0.5 text-[10px] text-sky-300 hover:text-sky-200"
+                    >
+                      <ExternalLink className="h-2.5 w-2.5" />
+                      <span className="max-w-[140px] truncate">{src.title}</span>
+                    </a>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Optional Voiceover Upload for Whisper / Gemini Word Sync */}
       <div
@@ -163,3 +455,4 @@ export const ScriptGeneratePanel: React.FC<ScriptGeneratePanelProps> = ({
     </div>
   );
 };
+

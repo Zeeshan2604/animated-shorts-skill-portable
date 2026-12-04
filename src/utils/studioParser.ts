@@ -94,15 +94,38 @@ function extractBalanced(
 
 function parseLooseJsLiteral<T>(literal: string, fallback: T): T {
   try {
-    // Convert single-quoted JS strings and unquoted keys into valid JSON safely.
-    const jsonish = literal
-      .replace(/\/\*[\s\S]*?\*\//g, '')
-      .replace(/\/\/[^\n]*/g, '')
-      .replace(/'((?:\\.|[^'\\])*)'/g, (_, inner: string) =>
-        JSON.stringify(inner.replace(/\\'/g, "'")),
-      )
+    // Single-pass string- and comment-aware normalizer:
+    // preserves double-quoted strings (including apostrophes like "there's"),
+    // converts single-quoted JS strings to valid JSON strings, strips comments
+    // outside strings, quotes unquoted object keys, and strips trailing commas.
+    const tokenRe =
+      /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
+    const stringStash: string[] = [];
+    const masked = literal.replace(tokenRe, (match) => {
+      if (match.startsWith('/*') || match.startsWith('//')) {
+        return '';
+      }
+      let jsonStr: string;
+      if (match.startsWith("'")) {
+        const inner = match
+          .slice(1, -1)
+          .replace(/\\(.)/g, (_, ch: string) => (ch === "'" ? "'" : `\\${ch}`))
+          .replace(/(^|[^\\])((?:\\\\)*)"/g, '$1$2\\"')
+          .replace(/\r/g, '\\r')
+          .replace(/\n/g, '\\n');
+        jsonStr = `"${inner}"`;
+      } else {
+        jsonStr = match;
+      }
+      const id = stringStash.push(jsonStr) - 1;
+      return `\uE000STR_${id}\uE001`;
+    });
+
+    const jsonish = masked
       .replace(/([{,]\s*)([a-zA-Z_$][a-zA-Z0-9_$]*)(\s*:)/g, '$1"$2"$3')
-      .replace(/,(\s*[}\]])/g, '$1');
+      .replace(/,(\s*[}\]])/g, '$1')
+      .replace(/\uE000STR_(\d+)\uE001/g, (_, idx: string) => stringStash[Number(idx)]);
+
     return JSON.parse(jsonish) as T;
   } catch {
     return fallback;
@@ -227,14 +250,16 @@ export function getShotAtFrame(
 export function getCaptionAtFrame(
   timeline: ParsedTimeline,
   frame: number,
+  leadInSec = 0,
 ): string | null {
   const { words, caps, fps } = timeline;
   if (!words.length || !caps.length) return null;
   const t = frame / fps;
+  const effectiveT = t + Math.max(0, leadInSec);
   let ci = -1;
   for (let i = 0; i < caps.length; i++) {
     const startIdx = caps[i][0];
-    if (words[startIdx] && words[startIdx][1] <= t) {
+    if (words[startIdx] && words[startIdx][1] <= effectiveT) {
       ci = i;
     }
   }

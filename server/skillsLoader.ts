@@ -3,10 +3,13 @@ import path from 'node:path';
 import type {
   CharacterDef,
   EnvironmentKitDef,
+  PreflightAuditResult,
+  PreflightGap,
   SkillDocSummary,
 } from '../src/types/studio';
+import { WORKSPACE_ROOT } from './projectService';
 
-const ROOT = process.cwd();
+const ROOT = WORKSPACE_ROOT;
 
 const SKILL_MANIFEST: Array<{
   id: string;
@@ -79,6 +82,18 @@ const SKILL_MANIFEST: Array<{
     title: '08 · Premium Light (Lite & Full)',
     category: 'reference',
     relativePath: 'references/08_PREMIUM_LIGHT.md',
+  },
+  {
+    id: 'skill_premium_light',
+    title: 'Premium Light Skill Calibration',
+    category: 'reference',
+    relativePath: 'references/SKILL_PREMIUM_LIGHT.md',
+  },
+  {
+    id: 'blur_guide',
+    title: 'Depth-of-Field & Blur Guide',
+    category: 'reference',
+    relativePath: 'BLUR_GUIDE.md',
   },
   {
     id: 'environments',
@@ -210,6 +225,270 @@ export function loadExampleTemplates(): Record<string, string> {
     out[f] = safeRead(path.join('studio/src/videos/01_example', f));
   }
   return out;
+}
+
+export interface StudioResourceInventory {
+  guides: Array<{ id: string; title: string; relativePath: string; available: boolean }>;
+  characters: CharacterDef[];
+  kits: EnvironmentKitDef[];
+  engineModules: string[];
+  supportedActions: string[];
+  supportedExpressions: string[];
+  supportedPropFlags: string[];
+}
+
+export const SUPPORTED_ENGINE_ACTIONS = [
+  'idle',
+  'walk',
+  'present',
+  'wave',
+  'cheer',
+  'think',
+  'shock',
+  'point',
+  'push',
+  'carry',
+  'talk',
+  'laugh',
+  'shrug',
+  'sit',
+  'work',
+];
+
+export const SUPPORTED_ENGINE_EXPRESSIONS = [
+  'neutral',
+  'happy',
+  'grin',
+  'proud',
+  'smug',
+  'sad',
+  'angry',
+  'shock',
+  'worried',
+  'curious',
+  'amused',
+  'skeptical',
+  'idea',
+];
+
+export const SUPPORTED_PROP_FLAGS = ['sit', 'basket', 'gloves', 'watch', 'lantern'];
+
+/**
+ * Dynamically inspects every local rule guide, skill doc, character library entry,
+ * environment kit, and studio engine module on disk before AI video generation.
+ */
+export function inspectStudioResources(): StudioResourceInventory {
+  const guides = SKILL_MANIFEST.map((m) => ({
+    id: m.id,
+    title: m.title,
+    relativePath: m.relativePath,
+    available: fs.existsSync(path.join(ROOT, m.relativePath)),
+  })).filter((g) => g.available);
+
+  const engineDir = path.join(ROOT, 'studio', 'src', 'engine');
+  const engineModules: string[] = [];
+  if (fs.existsSync(engineDir)) {
+    for (const entry of fs.readdirSync(engineDir, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        engineModules.push(`studio/src/engine/${entry.name}`);
+      }
+    }
+  }
+
+  return {
+    guides,
+    characters: loadCharactersLibrary(),
+    kits: ENVIRONMENT_KITS,
+    engineModules: engineModules.sort(),
+    supportedActions: SUPPORTED_ENGINE_ACTIONS,
+    supportedExpressions: SUPPORTED_ENGINE_EXPRESSIONS,
+    supportedPropFlags: SUPPORTED_PROP_FLAGS,
+  };
+}
+
+const KNOWN_KIT_KEYWORDS: Record<EnvironmentKitDef['id'], RegExp> = {
+  tokyo_alley: /\b(tokyo|japan|japanese|alley|neon|izakaya|exchange window|vending|shinjuku|shibuya|gambling)\b/i,
+  pachinko_hall: /\b(pachinko|parlor|arcade|prize counter|tokens?|slot|casino|gambling hall)\b/i,
+  downtown: /\b(downtown|sidewalk|city street|main street|shop front|storefront|1930s|parking meter|clock|classic car)\b/i,
+  grocery: /\b(grocery|supermarket|store|aisle|shopping cart|checkout|counter|workshop|shelves)\b/i,
+  suburb: /\b(suburb|house|yard|lawn|neighborhood|driveway|porch|residential)\b/i,
+  camp: /\b(camp|campfire|tent|forest|woods|wilderness|field|outdoor)\b/i,
+};
+
+const UNSUPPORTED_ENV_PATTERNS: Array<{
+  pattern: RegExp;
+  label: string;
+  fallback: string;
+  searchQuery: string;
+}> = [
+  {
+    pattern: /\b(space\s*station|spaceship|mars|moon\s+base|orbit|astronaut|rocket\s+launch)\b/i,
+    label: 'Outer space / spacecraft environment',
+    fallback: 'Dark night-sky stylized set built from custom props or camp/downtown sky',
+    searchQuery: 'spacecraft interior architectural layout and visual lighting reference',
+  },
+  {
+    pattern: /\b(underwater|submarine|ocean\s+floor|coral\s+reef|deep\s+sea)\b/i,
+    label: 'Underwater / submarine environment',
+    fallback: 'Custom moody blue-lit interior using grocery/pachinko_hall framing',
+    searchQuery: 'submarine control room and underwater lighting visual reference',
+  },
+  {
+    pattern: /\b(medieval|castle|knight|dungeon|ancient\s+rome|colosseum|pyramid|egypt)\b/i,
+    label: 'Historical / ancient architecture environment',
+    fallback: 'Adapt downtown or camp kit with stone/wood surface overrides',
+    searchQuery: 'historical architecture visual design details and period clothing reference',
+  },
+  {
+    pattern: /\b(hospital|operating\s+room|emergency\s+room|clinic|laboratory|science\s+lab)\b/i,
+    label: 'Hospital / laboratory interior kit',
+    fallback: 'Adapt grocery or pachinko_hall interior with white/tile PBR surfaces',
+    searchQuery: 'hospital room or laboratory layout lighting and equipment visual reference',
+  },
+  {
+    pattern: /\b(airport|airplane|cockpit|train\s+station|subway|metro\s+car)\b/i,
+    label: 'Airport / transit interior kit',
+    fallback: 'Adapt downtown facade or interior counter layout',
+    searchQuery: 'airport terminal or train cabin interior architectural visual reference',
+  },
+  {
+    pattern: /\b(courtroom|prison|jail\s+cell|bank\s+vault|stock\s+exchange|wall\s+street)\b/i,
+    label: 'Courtroom / bank vault / financial interior',
+    fallback: 'Adapt grocery counter or downtown storefront with wood/brass materials',
+    searchQuery: 'courtroom or bank vault interior architecture and prop details',
+  },
+];
+
+const UNSUPPORTED_PROP_PATTERNS: Array<{
+  pattern: RegExp;
+  label: string;
+  fallback: string;
+}> = [
+  {
+    pattern: /\b(dragon|dinosaur|horse|dog|elephant|shark|robot|mech)\b/i,
+    label: 'Custom creature / animal / robot rig (only CalicoCat + 20 human characters exist in library)',
+    fallback: 'Use existing character cast or stylized prop silhouette',
+  },
+  {
+    pattern: /\b(helicopter|fighter\s+jet|tank|pirate\s+ship|yacht|motorcycle)\b/i,
+    label: 'Custom hero vehicle (only classic sedan cars exist in engine)',
+    fallback: 'Stage with classic car props or keep vehicle implied off-camera',
+  },
+];
+
+/**
+ * Deterministic local audit checking a script + mood prompt against real on-disk
+ * libraries, guides, kits, and engine modules BEFORE calling AI generation.
+ */
+export function auditLocalResourceCoverage(
+  script: string,
+  moodPrompt: string,
+  inventory: StudioResourceInventory,
+  selectedKits: string[] = [],
+  selectedCast: string[] = [],
+): PreflightAuditResult {
+  const combined = `${script}\n${moodPrompt}`.trim();
+  const matchedKits = new Set<string>(selectedKits.filter((k) => inventory.kits.some((ik) => ik.id === k)));
+
+  for (const kit of inventory.kits) {
+    const rx = KNOWN_KIT_KEYWORDS[kit.id];
+    if (rx && rx.test(combined)) {
+      matchedKits.add(kit.id);
+    }
+  }
+
+  const matchedChars = new Set<string>(
+    selectedCast.filter((c) => inventory.characters.some((ic) => ic.id === c)),
+  );
+  for (const ch of inventory.characters) {
+    const idRx = new RegExp(`\\b${ch.id}\\b`, 'i');
+    if (idRx.test(combined)) {
+      matchedChars.add(ch.id);
+    }
+  }
+
+  const gaps: PreflightGap[] = [];
+
+  for (const envCheck of UNSUPPORTED_ENV_PATTERNS) {
+    if (envCheck.pattern.test(combined)) {
+      gaps.push({
+        id: `env_${gaps.length + 1}`,
+        kind: 'environment_kit',
+        item: envCheck.label,
+        reason: `No dedicated "${envCheck.label}" kit exists in library/environments (${inventory.kits.map((k) => k.id).join(', ')}).`,
+        suggestedFallback: envCheck.fallback,
+        recommendedAction: 'ask_user',
+        question: `Our environment library doesn't include a "${envCheck.label}" kit yet. Should we adapt ${envCheck.fallback}, or do you want us to research visual details online first?`,
+        searchQuery: envCheck.searchQuery,
+      });
+    }
+  }
+
+  for (const propCheck of UNSUPPORTED_PROP_PATTERNS) {
+    if (propCheck.pattern.test(combined)) {
+      gaps.push({
+        id: `prop_${gaps.length + 1}`,
+        kind: 'prop',
+        item: propCheck.label,
+        reason: 'Not present in studio/src/engine/kits or library/characters.',
+        suggestedFallback: propCheck.fallback,
+        recommendedAction: 'ask_user',
+        question: `This script mentions "${propCheck.label}" which isn't in our local asset library. How would you like to stage it (e.g., ${propCheck.fallback})?`,
+      });
+    }
+  }
+
+  // Flag if script contains specific real-world dates/laws/places/brands that may benefit from online fact/visual lookup
+  const hasRealWorldHistoryOrPlace =
+    /\b(1[6-9]\d{2}|20[0-2]\d|law|invented|real\s+story|true\s+story|billion|million|company|founded|country)\b/i.test(
+      combined,
+    ) && matchedKits.size === 0;
+
+  if (hasRealWorldHistoryOrPlace) {
+    gaps.push({
+      id: `ref_${gaps.length + 1}`,
+      kind: 'fact_or_reference',
+      item: 'Real-world visual & historical reference details',
+      reason: 'The script references real-world places, history, or facts not covered by local library presets.',
+      suggestedFallback: 'Proceed using general Rick’s Clips stylized downtown/grocery staging',
+      recommendedAction: 'search_online',
+      question: 'Would you like to search online for accurate visual/historical details for this story, or specify the setting and props yourself?',
+      searchQuery: `${script.replace(/\[[^\]]+\]/g, '').trim().slice(0, 140)} visual details setting architecture`,
+    });
+  }
+
+  if (matchedKits.size === 0 && gaps.every((g) => g.kind !== 'environment_kit')) {
+    gaps.push({
+      id: `kit_pick`,
+      kind: 'creative_choice',
+      item: 'Environment kit selection',
+      reason: `Script didn't clearly match one of the ${inventory.kits.length} built-in kits (${inventory.kits.map((k) => k.id).join(', ')}).`,
+      suggestedFallback: 'Use downtown + grocery kits with matching lighting mood',
+      recommendedAction: 'ask_user',
+      question: `Which built-in environment kit fits best (${inventory.kits.map((k) => k.id).join(', ')}), or describe the setting you want?`,
+    });
+  }
+
+  return {
+    readyToGenerate: gaps.length === 0,
+    checked: {
+      guides: inventory.guides.map((g) => g.title),
+      charactersCount: inventory.characters.length,
+      kits: inventory.kits.map((k) => k.id),
+      engineModules: inventory.engineModules,
+    },
+    matchedAssets: {
+      kits: [...matchedKits],
+      characters: [...matchedChars],
+      rulesApplied: inventory.guides.slice(0, 8).map((g) => g.id),
+    },
+    gaps,
+    summary:
+      gaps.length === 0
+        ? `All required assets and rules matched local library (${inventory.guides.length} guides, ${inventory.characters.length} characters, ${inventory.kits.length} kits).`
+        : `Checked ${inventory.guides.length} guides, ${inventory.kits.length} kits, and ${inventory.engineModules.length} engine modules — found ${gaps.length} item(s) not in the local library.`,
+    source: 'local',
+  };
 }
 
 export type AgentRole = 'scriptwriter' | 'builder' | 'director' | 'lighting' | 'gate_fixer';

@@ -13,6 +13,7 @@ import {
 } from './characterRig';
 import { setFaceLight } from './faceLight';
 import { buildAllEnvironmentKits } from './envKits';
+import { applyRickInkOutlines } from './rickOutlines';
 import { rcMat } from './rcMaps';
 import {
   solveRawCameraAtTime,
@@ -137,6 +138,7 @@ function buildStylizedVehicle(
     g.add(wheel, hub);
   }
 
+  applyRickInkOutlines(g, { color: '#1b131e', opacity: 0.78, thresholdAngle: 28 });
   return g;
 }
 
@@ -168,54 +170,54 @@ export function getLightingColors(
     shotName.includes('parlor') || shotName.includes('prize') || shotName.includes('counter');
 
   if (isTokyo && isInteriorShot) {
-    // Warm brightly lit Pachinko Parlor & Prize Counter interior
+    // Warm brightly lit Pachinko Parlor & Prize Counter interior (Ref 02, 04, 05: Luma 0.32-0.53)
     return {
-      bg: '#2b1e1b',
-      fog: '#2b1e1b',
-      sun: '#fff0d2',
-      sunI: isFull ? 1.85 : 1.45,
-      sky: '#ffe8c4',
-      ground: '#6c2a2a',
-      hemiI: isFull ? 1.2 : 1.35,
-      rim: '#ffd080',
-      rimI: isFull ? 0.65 : 0.4,
+      bg: '#4a2b24',
+      fog: '#4a2b24',
+      sun: '#fff2d8',
+      sunI: isFull ? 1.85 : 1.55,
+      sky: '#ffeed2',
+      ground: '#5c1a1c',
+      hemiI: isFull ? 1.25 : 1.35,
+      rim: '#ffe0a8',
+      rimI: isFull ? 0.65 : 0.45,
       sunPos: [6, 12, 8] as [number, number, number],
-      exposure: isFull ? 1.15 : 1.06,
+      exposure: isFull ? 1.12 : 1.06,
       charTint: '#fff6ec',
       nightK: 0,
-      faceTod: 'workshop' as const,
+      faceTod: 'indoor' as const,
       practicals: [
-        { color: '#ffe5a8', intensity: 14, distance: 16, position: [23, 3.0, -2.5] },
-        { color: '#ffcf70', intensity: 11, distance: 14, position: [23, 2.5, -7.0] },
-        { color: '#ffe4b4', intensity: 14, distance: 16, position: [-19.2, 2.8, -8.5] },
-        { color: '#ffbf68', intensity: 10, distance: 12, position: [-21.5, 2.2, -9.8] },
+        { color: '#fff0cc', intensity: 4.5, distance: 16, position: [23, 3.0, -1.5] },
+        { color: '#ffdca0', intensity: 4.0, distance: 14, position: [23, 2.7, -6.5] },
+        { color: '#fff2d6', intensity: 4.8, distance: 16, position: [-19.0, 3.0, -7.8] },
+        { color: '#ffd498', intensity: 3.6, distance: 12, position: [-21.2, 2.4, -9.2] },
       ] as PracticalLightSpec[],
     };
   }
 
   if (isTokyo || tod === 'workshop') {
-    // Moody indigo-cobalt Japanese night street & back alley with warm golden window + cyan/magenta neon
+    // Cobalt-indigo Japanese night street & alley (Ref 01, 03, 06: sky #0c2050->#1b3c79, neon #dd3183, warm #deada3, purple #4d2780)
     return {
-      bg: '#101730',
-      fog: '#121a35',
-      sun: '#7d9cf0',
-      sunI: isFull ? 0.72 : 0.65,
-      sky: '#3c54a0',
-      ground: '#18142e',
-      hemiI: isFull ? 0.76 : 0.9,
-      rim: '#ff9a52',
-      rimI: isFull ? 0.85 : 0.45,
+      bg: '#132456',
+      fog: '#16295c',
+      sun: '#b8b0e6',
+      sunI: isFull ? 0.94 : 0.85,
+      sky: '#3658a6',
+      ground: '#261a44',
+      hemiI: isFull ? 0.92 : 1.0,
+      rim: '#e072a8',
+      rimI: isFull ? 0.85 : 0.55,
       sunPos: [-10, 16, 12] as [number, number, number],
-      exposure: isFull ? 1.12 : 1.04,
+      exposure: isFull ? 1.08 : 1.04,
       charTint: '#eef0ff',
       nightK: isTokyo ? 0.35 : 0.15,
       faceTod: 'workshop' as const,
       practicals: [
-        { color: '#ffb444', intensity: 9.5, distance: 9.2, position: [0, 1.55, -2.65] },
-        { color: '#38c8ff', intensity: 8.5, distance: 7.0, position: [-1.1, 1.4, 1.45] },
-        { color: '#ff4ab2', intensity: 16, distance: 15, position: [-4.4, 4.8, 6.4] },
-        { color: '#ffba52', intensity: 11, distance: 10, position: [-6.8, 1.9, 5.8] },
-        { color: '#ff5238', intensity: 8.0, distance: 7.5, position: [3.2, 2.8, 5.4] },
+        { color: '#f5d494', intensity: 3.6, distance: 9.5, position: [0, 1.65, -2.55] },
+        { color: '#9c42dc', intensity: 3.2, distance: 8.5, position: [-1.4, 2.6, 2.1] },
+        { color: '#e83892', intensity: 5.5, distance: 15, position: [-4.4, 4.8, 6.4] },
+        { color: '#f2b88c', intensity: 4.4, distance: 11, position: [-6.8, 1.9, 5.7] },
+        { color: '#d83824', intensity: 3.4, distance: 8.5, position: [3.2, 2.8, 5.4] },
       ] as PracticalLightSpec[],
     };
   }
@@ -299,13 +301,18 @@ export function createStageBuilders() {
 
 export function disposeObject3D(obj: THREE.Object3D) {
   obj.traverse((child) => {
-    if (child instanceof THREE.Mesh) {
+    const maybeReflector = child as THREE.Object3D & { dispose?: () => void };
+    if (child.userData?.isPlanarReflector && typeof maybeReflector.dispose === 'function') {
+      maybeReflector.dispose();
+    }
+    if (child instanceof THREE.Mesh || child instanceof THREE.LineSegments) {
       if (child.userData?.sharedAsset) return;
       child.geometry.dispose();
       const mats = Array.isArray(child.material)
         ? child.material
         : [child.material];
       for (const m of mats) {
+        if (!m || m.userData?.sharedAsset) continue;
         const texKeys = ['map', 'emissiveMap', 'normalMap', 'roughnessMap', 'aoMap'] as const;
         for (const k of texKeys) {
           const tex = (m as unknown as Record<string, unknown>)[k];

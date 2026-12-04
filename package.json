@@ -3,10 +3,12 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "main": "electron/main.cjs",
   "scripts": {
     "dev": "tsx server.ts",
     "start": "NODE_ENV=production tsx server.ts",
     "build": "vite build",
+    "build:portable": "vite build && npx --yes electron-builder --win dir portable --config electron-builder.yml",
     "lint": "tsc --noEmit"
   },
   "dependencies": {

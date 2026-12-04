@@ -27,7 +27,21 @@ import {
 
 const execFileAsync = promisify(execFile);
 
-function findBinary(candidates: string[]): Promise<string | null> {
+function isUsableLocalBinary(filePath: string): boolean {
+  try {
+    if (!fs.existsSync(filePath)) return false;
+    const st = fs.statSync(filePath);
+    // Skip 134-byte Git LFS pointer stubs; real binaries or wrapper scripts are larger or non-.exe
+    if (filePath.toLowerCase().endsWith('.exe') && st.size < 4096) return false;
+    return st.isFile();
+  } catch {
+    return false;
+  }
+}
+
+export function findBinary(candidates: string[]): Promise<string | null> {
+  const isWin = process.platform === 'win32';
+  const lookupCmd = isWin ? 'where' : 'which';
   return new Promise((resolve) => {
     const checkNext = (idx: number) => {
       if (idx >= candidates.length) {
@@ -35,13 +49,22 @@ function findBinary(candidates: string[]): Promise<string | null> {
         return;
       }
       const bin = candidates[idx];
-      if (bin.includes(path.sep) && fs.existsSync(bin)) {
-        resolve(bin);
+      if (!bin) {
+        checkNext(idx + 1);
         return;
       }
-      execFile('which', [bin], (err, stdout) => {
-        if (!err && stdout.trim()) {
-          resolve(stdout.trim());
+      if (bin.includes(path.sep) || bin.includes('/')) {
+        if (isUsableLocalBinary(bin)) {
+          resolve(bin);
+          return;
+        }
+        checkNext(idx + 1);
+        return;
+      }
+      execFile(lookupCmd, [bin], (err, stdout) => {
+        const firstLine = (stdout || '').split(/\r?\n/).map((s) => s.trim()).find(Boolean);
+        if (!err && firstLine) {
+          resolve(firstLine);
         } else {
           checkNext(idx + 1);
         }
@@ -51,23 +74,46 @@ function findBinary(candidates: string[]): Promise<string | null> {
   });
 }
 
-export async function detectToolchain(): Promise<ToolchainInfo> {
+async function resolvePortableBinaries() {
   const settings = loadServerSettings();
+  const isWin = process.platform === 'win32';
   const [nodeBin, pyBin, ffmpegBin, ffprobeBin, whisperBin] = await Promise.all([
-    findBinary(['node']),
-    findBinary(['python3', 'python']),
-    findBinary(['ffmpeg']),
-    findBinary(['ffprobe']),
+    findBinary([
+      process.execPath,
+      isWin ? 'node.exe' : 'node',
+      'node',
+    ]),
+    findBinary([
+      path.join(WORKSPACE_ROOT, 'tools', 'python', isWin ? 'python.exe' : 'python3'),
+      path.join(WORKSPACE_ROOT, 'tools', 'python', 'python'),
+      'python3',
+      'python',
+    ]),
+    findBinary([
+      path.join(WORKSPACE_ROOT, 'tools', 'ffmpeg', isWin ? 'ffmpeg.exe' : 'ffmpeg'),
+      'ffmpeg',
+    ]),
+    findBinary([
+      path.join(WORKSPACE_ROOT, 'tools', 'ffmpeg', isWin ? 'ffprobe.exe' : 'ffprobe'),
+      'ffprobe',
+    ]),
     findBinary(
       [
         settings.whisperBin || '',
         process.env.WHISPER_BIN || '',
+        path.join(WORKSPACE_ROOT, 'tools', 'whisper', isWin ? 'whisper-cli.exe' : 'whisper-cli'),
         path.join(WORKSPACE_ROOT, 'tools', 'whisper', 'whisper-cli'),
         'whisper-cli',
         'whisper',
       ].filter(Boolean),
     ),
   ]);
+  return { nodeBin, pyBin, ffmpegBin, ffprobeBin, whisperBin };
+}
+
+export async function detectToolchain(): Promise<ToolchainInfo> {
+  const { nodeBin, pyBin, ffmpegBin, ffprobeBin, whisperBin } =
+    await resolvePortableBinaries();
 
   let nodeVersion: string | null = null;
   if (nodeBin) {
@@ -75,7 +121,7 @@ export async function detectToolchain(): Promise<ToolchainInfo> {
       const { stdout } = await execFileAsync(nodeBin, ['-v']);
       nodeVersion = stdout.trim();
     } catch {
-      nodeVersion = 'node';
+      nodeVersion = process.version || 'node';
     }
   }
 
@@ -143,8 +189,13 @@ export async function processVoiceoverUpload(params: {
 
   fs.writeFileSync(rawInputPath, params.buffer);
 
+  const bins = await resolvePortableBinaries();
+  const ffmpegExec = bins.ffmpegBin || 'ffmpeg';
+  const ffprobeExec = bins.ffprobeBin || 'ffprobe';
+  const pythonExec = bins.pyBin || (process.platform === 'win32' ? 'python' : 'python3');
+
   // 1. FFmpeg loudnorm normalization to 16kHz mono WAV (optimal for Whisper & Remotion)
-  await execFileAsync('ffmpeg', [
+  await execFileAsync(ffmpegExec, [
     '-y',
     '-i',
     rawInputPath,
@@ -158,7 +209,7 @@ export async function processVoiceoverUpload(params: {
   ]);
 
   // 2. Measure exact duration with ffprobe
-  const { stdout: durOut } = await execFileAsync('ffprobe', [
+  const { stdout: durOut } = await execFileAsync(ffprobeExec, [
     '-v',
     'error',
     '-show_entries',
@@ -263,7 +314,7 @@ export async function processVoiceoverUpload(params: {
     params.projectId,
     `Before ${engineUsed} voiceover alignment`,
   );
-  await execFileAsync('python3', [
+  await execFileAsync(pythonExec, [
     timelinePy,
     scriptTxtPath,
     wordsJsonPath,
@@ -591,8 +642,9 @@ async function executeRenderJob(job: RenderJob): Promise<void> {
         notifyJob(job);
       }
       // Tile into a 4x2 contact sheet using FFmpeg (works without PIL)
+      const sheetBins = await resolvePortableBinaries();
       const sheetOut = path.join(outDir, outputFilename);
-      await execFileAsync('ffmpeg', [
+      await execFileAsync(sheetBins.ffmpegBin || 'ffmpeg', [
         '-y',
         '-pattern_type',
         'glob',

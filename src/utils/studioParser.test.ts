@@ -74,6 +74,34 @@ test('parseTimelineSource extracts words, caps, shots, and captions accurately',
   assert.equal(sh2.localFrame, 15);
 });
 
+test('parseTimelineSource preserves contractions like "there\'s" and leadInSec previews shot-start captions', () => {
+  const contractionTimeline = `
+export const FPS = 30;
+export const OLD_TOTAL = 240;
+export const WORDS: [string, number, number][] = [
+  ['Gambling', 0.15, 0.65],
+  ['is', 0.68, 0.86],
+  ['Yet', 3.65, 3.92],
+  ["there's", 3.96, 4.30],
+  ['a', 4.34, 4.46],
+];
+export const CAPS: [number, number][] = [[0, 1], [2, 4]];
+export const SHOT_START: Record<string, number> = { alley_intro: 0, neon_street: 108 };
+export const SHOT_REAL: Record<string, number> = { alley_intro: 0.0, neon_street: 3.6 };
+export const END_REAL = 8.0;
+export const VOICE_END = 8.0;
+`;
+  const tl = parseTimelineSource(contractionTimeline);
+  assert.equal(tl.words.length, 5);
+  assert.equal(tl.words[3][0], "there's");
+
+  // Strict playback timing stays null before 0.15s; paused lead-in previews shot captions immediately
+  assert.equal(getCaptionAtFrame(tl, 0), null);
+  assert.equal(getCaptionAtFrame(tl, 0, 0.25), 'gambling is');
+  assert.equal(getCaptionAtFrame(tl, 108, 0.25), "yet there's a");
+  assert.equal(getCaptionAtFrame(tl, 120), "yet there's a");
+});
+
 test('parseStageSource evaluates cars, characters, and seq() transitions', () => {
   const early = parseStageSource(SAMPLE_STAGE, 'intro', 5);
   assert.equal(early.cars.length, 2);

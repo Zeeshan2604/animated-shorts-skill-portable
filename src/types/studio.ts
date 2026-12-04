@@ -401,6 +401,56 @@ export interface ProjectDetail {
   lastGateReport: GateReport | null;
 }
 
+export type PreflightGapKind =
+  | 'environment_kit'
+  | 'character'
+  | 'prop'
+  | 'engine_feature'
+  | 'fact_or_reference'
+  | 'creative_choice';
+
+export interface PreflightGap {
+  id: string;
+  kind: PreflightGapKind;
+  item: string;
+  reason: string;
+  suggestedFallback: string;
+  recommendedAction: 'ask_user' | 'search_online';
+  question: string;
+  searchQuery?: string;
+}
+
+export interface PreflightAuditResult {
+  readyToGenerate: boolean;
+  checked: {
+    guides: string[];
+    charactersCount: number;
+    kits: string[];
+    engineModules: string[];
+  };
+  matchedAssets: {
+    kits: string[];
+    characters: string[];
+    rulesApplied: string[];
+  };
+  gaps: PreflightGap[];
+  summary: string;
+  source: 'ai' | 'local';
+}
+
+export interface OnlineResearchSource {
+  title: string;
+  uri: string;
+}
+
+export interface OnlineResearchResult {
+  summary: string;
+  findings: string;
+  sources: OnlineResearchSource[];
+  queriesUsed: string[];
+}
+
+
 export interface ToolchainInfo {
   node: string | null;
   python3: string | null;

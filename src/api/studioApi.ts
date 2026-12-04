@@ -4,6 +4,9 @@ import type {
   EnvironmentKitDef,
   GateReport,
   LightTier,
+  OnlineResearchResult,
+  OnlineResearchSource,
+  PreflightAuditResult,
   ProjectDetail,
   ProjectSummary,
   RenderJob,
@@ -254,11 +257,37 @@ export const studioApi = {
       body: JSON.stringify(payload),
     }),
 
+  preflightVideo: (payload: {
+    projectId: string;
+    script: string;
+    moodPrompt?: string;
+    attachments?: AttachedFileRef[];
+  }) =>
+    apiFetch<PreflightAuditResult>('/api/ai/preflight', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  researchGaps: (payload: {
+    script: string;
+    moodPrompt?: string;
+    queries: string[];
+  }) =>
+    apiFetch<OnlineResearchResult>('/api/ai/research-gaps', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
   generateCode: (payload: {
     projectId: string;
     extraPrompt?: string;
     autoEstimateTimeline?: boolean;
     attachments?: AttachedFileRef[];
+    userAnswers?: Record<string, string>;
+    researchContext?: string;
+    researchSources?: OnlineResearchSource[];
   }) =>
     apiFetch<{ summary: string; project: ProjectDetail }>(
       '/api/ai/generate-code',

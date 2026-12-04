@@ -3,13 +3,23 @@ import type {
   AttachedFileRef,
   GateReport,
   LightTier,
+  OnlineResearchResult,
+  OnlineResearchSource,
+  PreflightAuditResult,
+  PreflightGap,
   StudioFileKey,
   WordTiming,
 } from '../src/types/studio';
-import { buildSkillSystemPrompt, type AgentRole } from './skillsLoader';
+import {
+  auditLocalResourceCoverage,
+  buildSkillSystemPrompt,
+  inspectStudioResources,
+  type AgentRole,
+} from './skillsLoader';
 import { loadServerSettings } from './settingsService';
 
 const ALLOWED_MODELS = new Set([
+  'gemini-4-hydrogen',
   'gemini-2.5-flash',
   'gemini-2.5-pro',
   'gemini-3-flash-preview',
@@ -18,8 +28,8 @@ const ALLOWED_MODELS = new Set([
 
 function resolveModel(explicit?: string): string {
   const stored = loadServerSettings();
-  const candidate = (explicit || stored.geminiModel || 'gemini-2.5-flash').trim();
-  return ALLOWED_MODELS.has(candidate) ? candidate : 'gemini-2.5-flash';
+  const candidate = (explicit || stored.geminiModel || 'gemini-4-hydrogen').trim();
+  return ALLOWED_MODELS.has(candidate) ? candidate : 'gemini-4-hydrogen';
 }
 
 function getEffectiveApiKey(apiKeyOverride?: string): string {
@@ -242,6 +252,264 @@ export interface GeneratedCodeResult {
   files: Partial<Record<StudioFileKey, string>>;
 }
 
+/**
+ * Step 1 before generating any video:
+ * Inspects ALL local library rules, guides, character definitions, environment kits,
+ * and engine modules first. If anything requested by the user's script/prompt is
+ * NOT available locally (or needs real-world visual/factual verification), returns
+ * concrete gaps so the studio can ask the user or search online before generating.
+ */
+export async function preflightVideoCreation(params: {
+  script: string;
+  moodPrompt?: string;
+  selectedCast?: string[];
+  selectedKits?: string[];
+  attachments?: AttachedFileRef[];
+}): Promise<PreflightAuditResult> {
+  const inventory = inspectStudioResources();
+  const localAudit = auditLocalResourceCoverage(
+    params.script,
+    params.moodPrompt || '',
+    inventory,
+    params.selectedKits ?? [],
+    params.selectedCast ?? [],
+  );
+
+  if (!getEffectiveApiKey()) {
+    return localAudit;
+  }
+
+  try {
+    const ai = getClient();
+    const systemInstruction = `You are the Pre-Flight Technical Director for AnimatedShorts Studio.
+Before generating any 3D video scene, you MUST first check the script and mood prompt against EVERY available local library asset, rule guide, and engine capability listed below.
+Only report genuine gaps — things requested in the script/prompt that are NOT available in our local library, guides, or engine, OR real-world factual/visual details that require online search or user clarification.
+If everything in the script can be cleanly built with the existing local kits, characters, props, and rules, return an empty gaps array and readyToGenerate: true.`;
+
+    const catalogSummary = `
+AVAILABLE LOCAL GUIDES & RULES (${inventory.guides.length}):
+${inventory.guides.map((g) => `- ${g.id}: ${g.title} (${g.relativePath})`).join('\n')}
+
+AVAILABLE ENVIRONMENT KITS (${inventory.kits.length}):
+${inventory.kits.map((k) => `- ${k.id} (${k.name}): ${k.summary} | Props: ${k.props.join(', ')}`).join('\n')}
+
+AVAILABLE CHARACTER LIBRARY (${inventory.characters.length}):
+${inventory.characters.map((c) => `- ${c.id}: ${c.role} (${c.costume})`).join('\n')}
+
+AVAILABLE ENGINE MODULES:
+${inventory.engineModules.join(', ')}
+Actions: ${inventory.supportedActions.join(', ')}
+Expressions: ${inventory.supportedExpressions.join(', ')}
+Prop flags: ${inventory.supportedPropFlags.join(', ')}
+`;
+
+    const prompt = `${catalogSummary}
+
+Current selected kits: ${params.selectedKits?.join(', ') || 'none specified'}
+Current selected cast: ${params.selectedCast?.join(', ') || 'none specified'}
+Mood & Look Prompt: ${params.moodPrompt || 'None'}
+
+User Script:
+"""
+${params.script}
+"""
+
+Audit Rules:
+1. Match the script against our local kits, characters, props, guides, and engine capabilities FIRST.
+2. Only add a gap when something in the script/prompt is genuinely NOT available locally (missing environment kit, missing custom prop/creature/vehicle, unsupported engine feature, or real-world facts/visual references needing web verification).
+3. For each gap:
+   - Set recommendedAction to "search_online" if online web research can supply accurate facts/visual references (and provide a concise searchQuery).
+   - Set recommendedAction to "ask_user" if the user should choose a creative direction or confirm a local fallback.
+   - Keep questions crisp (1 short sentence) and always include a practical suggestedFallback from our existing library.
+4. Keep gaps concise (max 4 most important gaps). Return strict JSON.`;
+
+    const res = await ai.models.generateContent({
+      model: resolveModel(),
+      contents: buildAttachmentParts(prompt, params.attachments),
+      config: {
+        systemInstruction,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            readyToGenerate: { type: Type.BOOLEAN },
+            summary: { type: Type.STRING },
+            matchedKits: { type: Type.ARRAY, items: { type: Type.STRING } },
+            matchedCharacters: { type: Type.ARRAY, items: { type: Type.STRING } },
+            rulesApplied: { type: Type.ARRAY, items: { type: Type.STRING } },
+            gaps: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  id: { type: Type.STRING },
+                  kind: { type: Type.STRING },
+                  item: { type: Type.STRING },
+                  reason: { type: Type.STRING },
+                  suggestedFallback: { type: Type.STRING },
+                  recommendedAction: { type: Type.STRING },
+                  question: { type: Type.STRING },
+                  searchQuery: { type: Type.STRING, nullable: true },
+                },
+                required: [
+                  'id',
+                  'kind',
+                  'item',
+                  'reason',
+                  'suggestedFallback',
+                  'recommendedAction',
+                  'question',
+                ],
+              },
+            },
+          },
+          required: [
+            'readyToGenerate',
+            'summary',
+            'matchedKits',
+            'matchedCharacters',
+            'rulesApplied',
+            'gaps',
+          ],
+        },
+      },
+    });
+
+    const parsed = parseJsonResponse<{
+      readyToGenerate: boolean;
+      summary: string;
+      matchedKits: string[];
+      matchedCharacters: string[];
+      rulesApplied: string[];
+      gaps: Array<{
+        id: string;
+        kind: string;
+        item: string;
+        reason: string;
+        suggestedFallback: string;
+        recommendedAction: string;
+        question: string;
+        searchQuery?: string | null;
+      }>;
+    }>(res.text, 'preflight audit');
+
+    const validKinds = new Set([
+      'environment_kit',
+      'character',
+      'prop',
+      'engine_feature',
+      'fact_or_reference',
+      'creative_choice',
+    ]);
+    const normalizedGaps: PreflightGap[] = (parsed.gaps ?? []).slice(0, 4).map((g, idx) => ({
+      id: g.id || `gap_${idx + 1}`,
+      kind: (validKinds.has(g.kind) ? g.kind : 'creative_choice') as PreflightGap['kind'],
+      item: g.item,
+      reason: g.reason,
+      suggestedFallback: g.suggestedFallback,
+      recommendedAction:
+        g.recommendedAction === 'search_online' ? 'search_online' : 'ask_user',
+      question: g.question,
+      ...(g.searchQuery ? { searchQuery: g.searchQuery } : {}),
+    }));
+
+    return {
+      readyToGenerate: normalizedGaps.length === 0,
+      checked: localAudit.checked,
+      matchedAssets: {
+        kits:
+          parsed.matchedKits.length > 0
+            ? parsed.matchedKits
+            : localAudit.matchedAssets.kits,
+        characters:
+          parsed.matchedCharacters.length > 0
+            ? parsed.matchedCharacters
+            : localAudit.matchedAssets.characters,
+        rulesApplied:
+          parsed.rulesApplied.length > 0
+            ? parsed.rulesApplied
+            : localAudit.matchedAssets.rulesApplied,
+      },
+      gaps: normalizedGaps,
+      summary: parsed.summary || localAudit.summary,
+      source: 'ai',
+    };
+  } catch {
+    return localAudit;
+  }
+}
+
+/**
+ * Researches missing real-world facts, visual details, architecture, or prop references
+ * online using Gemini with Google Search grounding (`tools: [{ googleSearch: {} }]`).
+ */
+export async function researchGapsOnline(params: {
+  script: string;
+  moodPrompt?: string;
+  queries: string[];
+}): Promise<OnlineResearchResult> {
+  const ai = getClient();
+  const cleanQueries = params.queries
+    .map((q) => q.trim())
+    .filter(Boolean)
+    .slice(0, 5);
+  const effectiveQueries =
+    cleanQueries.length > 0
+      ? cleanQueries
+      : [`Visual design, setting details, and real-world facts for: ${params.script.slice(0, 180)}`];
+
+  const prompt = `You are a visual research assistant for a 3D animated short production studio (Rick's Clips stylized 3D PBR sets + 2D cut-out characters).
+Use Google Search to verify accurate real-world facts, visual architecture, signage, colors, materials, props, and historical/technical details missing from our local asset library.
+
+Story Script:
+"""
+${params.script}
+"""
+Mood & Look: ${params.moodPrompt || 'Standard stylized Rick’s Clips lighting'}
+
+Specific questions / items to research online:
+${effectiveQueries.map((q, i) => `${i + 1}. ${q}`).join('\n')}
+
+Respond in clear, concise production-ready notes covering:
+- Key verified facts relevant to staging the shots accurately
+- Architecture, prop shapes, and visual landmarks to build or approximate
+- Color palette, signage, and lighting cues`;
+
+  const response = await ai.models.generateContent({
+    model: resolveModel(),
+    contents: prompt,
+    config: {
+      tools: [{ googleSearch: {} }],
+    },
+  });
+
+  const findings = (response.text ?? '').trim();
+  if (!findings) {
+    throw new Error('Online search returned no research findings.');
+  }
+
+  const rawChunks =
+    response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+  const seen = new Set<string>();
+  const sources: OnlineResearchSource[] = [];
+  for (const chunk of rawChunks) {
+    const uri = chunk.web?.uri?.trim();
+    const title = chunk.web?.title?.trim() || uri || '';
+    if (uri && !seen.has(uri)) {
+      seen.add(uri);
+      sources.push({ title, uri });
+    }
+  }
+
+  const firstLine = findings.split(/\r?\n/).find((l) => l.trim()) ?? findings;
+  return {
+    summary: firstLine.replace(/^#+\s*/, '').slice(0, 180),
+    findings,
+    sources,
+    queriesUsed: effectiveQueries,
+  };
+}
+
 export async function generateProjectCode(params: {
   projectId: string;
   title: string;
@@ -252,9 +520,26 @@ export async function generateProjectCode(params: {
   currentFiles: Record<StudioFileKey, string>;
   extraPrompt?: string;
   attachments?: AttachedFileRef[];
+  userAnswers?: Record<string, string>;
+  researchContext?: string;
+  researchSources?: OnlineResearchSource[];
 }): Promise<GeneratedCodeResult> {
   const ai = getClient();
   const systemInstruction = buildSkillSystemPrompt('builder');
+
+  const answersBlock =
+    params.userAnswers && Object.keys(params.userAnswers).length > 0
+      ? `\nDirector Clarifications / User Decisions for Missing Library Items:\n${Object.entries(
+          params.userAnswers,
+        )
+          .filter(([, v]) => v.trim())
+          .map(([k, v]) => `- ${k}: ${v.trim()}`)
+          .join('\n')}\n`
+      : '';
+
+  const researchBlock = params.researchContext?.trim()
+    ? `\nGrounded Online Research Notes (use these verified visual/factual details):\n"""\n${params.researchContext.trim().slice(0, 6000)}\n"""\n`
+    : '';
 
   const prompt = `Build complete, compiling TypeScript files for AnimatedShortsKit project "${params.projectId}" ("${params.title}").
 Light tier: ${params.lightTier}
@@ -265,7 +550,7 @@ Script (with [shot] markers):
 """
 ${params.script}
 """
-
+${answersBlock}${researchBlock}
 Current timeline.ts (PRESERVE its exact SHOT_START / SHOT_REAL shot names and timing!):
 \`\`\`ts
 ${params.currentFiles['timeline.ts']}

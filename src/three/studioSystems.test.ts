@@ -25,12 +25,15 @@ import {
   updateSceneLighting,
   updateShotCameraOverride,
 } from '../utils/sceneEdits';
+import * as THREE from 'three';
 import {
   RICKS_CLIPS_PRESET_LIST,
   createLightingConfig,
+  defaultPresetForTod,
   evaluateLightingMeter,
   sunSphericalToCartesian,
 } from './lightingPresets';
+import { applyRickInkOutlines } from './rickOutlines';
 import {
   canRedo,
   canUndo,
@@ -338,4 +341,40 @@ test('studioSettings: safe defaults for model, Whisper fallback, and snapping', 
   assert.equal(DEFAULT_STUDIO_SETTINGS.gridRotSnapDeg, 15);
   assert.equal(DEFAULT_STUDIO_SETTINGS.exportResolution, '1080x1920');
 });
+
+test('rickOutlines & shot-aware presets: attaches non-raycasted ink lines to solids and routes indoor shots warmly', () => {
+  const grp = new THREE.Group();
+  const solidBox = new THREE.Mesh(
+    new THREE.BoxGeometry(1, 1, 1),
+    new THREE.MeshStandardMaterial({ color: '#8866aa' }),
+  );
+  const flatPlane = new THREE.Mesh(
+    new THREE.PlaneGeometry(4, 4),
+    new THREE.MeshStandardMaterial({ color: '#222244' }),
+  );
+  const glassBox = new THREE.Mesh(
+    new THREE.BoxGeometry(1, 1, 1),
+    new THREE.MeshStandardMaterial({ color: '#ffffff', transparent: true, opacity: 0.25 }),
+  );
+  const flaggedBox = new THREE.Mesh(
+    new THREE.BoxGeometry(1, 1, 1),
+    new THREE.MeshStandardMaterial({ color: '#ffffff' }),
+  );
+  flaggedBox.userData.noOutline = true;
+  grp.add(solidBox, flatPlane, glassBox, flaggedBox);
+
+  const count = applyRickInkOutlines(grp);
+  assert.equal(count, 1, 'Only opaque solid BoxGeometry should receive ink outlines');
+  assert.equal(solidBox.children.length, 1);
+  assert.equal(solidBox.children[0].userData.isInkOutline, true);
+  assert.equal(flatPlane.children.length, 0);
+  assert.equal(glassBox.children.length, 0);
+  assert.equal(flaggedBox.children.length, 0);
+
+  // Interior Tokyo shots (parlor_aisle, prize_counter) route to bright warm standard_day
+  assert.equal(defaultPresetForTod('workshop', true, true), 'standard_day');
+  // Outdoor Tokyo shots route to calibrated cobalt-indigo evening_dusk
+  assert.equal(defaultPresetForTod('workshop', true, false), 'evening_dusk');
+});
+
 
