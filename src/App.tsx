@@ -1,40 +1,77 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, X } from 'lucide-react';
+import { HelpCircle, Plus, Settings, X } from 'lucide-react';
 import { studioApi } from './api/studioApi';
+import { LightingPanel } from './components/LightingPanel';
 import { NewProjectModal } from './components/NewProjectModal';
+import {
+  OnboardingTutorial,
+  type TutorialRailStep,
+} from './components/OnboardingTutorial';
 import { PartEditorPanel } from './components/PartEditorPanel';
 import { RenderVideoPanel } from './components/RenderVideoPanel';
 import { ScriptGeneratePanel } from './components/ScriptGeneratePanel';
 import { SetObjectsPanel } from './components/SetObjectsPanel';
+import { SettingsModal } from './components/SettingsModal';
 import {
   StageViewport,
   type GizmoMode,
   type ViewportViewMode,
 } from './components/StageViewport';
 import type {
+  AttachedFileRef,
   EditableObjectInfo,
   LightTier,
   ProjectDetail,
   ProjectSummary,
   RenderJob,
   SceneEdits,
+  SceneLightingConfig,
   SceneObjectOverride,
   SceneTransform,
+  ShotCameraOverride,
+  StudioSettings,
   ToolchainInfo,
 } from './types/studio';
-import { clearSceneOverride, mergeSceneOverride } from './utils/sceneEdits';
 import {
+  createLightingConfig,
+  defaultPresetForTod,
+} from './three/lightingPresets';
+import {
+  canRedo as hasRedo,
+  canUndo as hasUndo,
+  createHistory,
+  pushHistory,
+  redoHistory,
+  undoHistory,
+  type HistoryState,
+} from './utils/historyStack';
+import {
+  clearSceneOverride,
+  mergeSceneOverride,
+  updateSceneLighting,
+  updateShotCameraOverride,
+} from './utils/sceneEdits';
+import {
+  isTutorialSeen,
+  loadStudioSettings,
+  markTutorialSeen,
+  resetTutorialSeen,
+  saveStudioSettings,
+} from './utils/studioSettings';
+import {
+  getTodAtSeconds,
   parseLookSource,
   parseSetKits,
   parseTakesSource,
   parseTimelineSource,
 } from './utils/studioParser';
 
-type RailStep = 'script' | 'set' | 'part' | 'render';
+type RailStep = TutorialRailStep;
 
 const STEPS: Array<{ id: RailStep; label: string }> = [
   { id: 'script', label: 'Script' },
   { id: 'set', label: 'Set & Objects' },
+  { id: 'lighting', label: 'Lighting' },
   { id: 'part', label: 'Part Editor' },
   { id: 'render', label: 'Render' },
 ];
@@ -42,14 +79,15 @@ const STEPS: Array<{ id: RailStep; label: string }> = [
 const EMPTY_EDITS: SceneEdits = { objects: {} };
 
 function cloneEdits(e?: SceneEdits): SceneEdits {
-  if (!e?.objects) return { objects: {} };
-  return {
-    objects: JSON.parse(JSON.stringify(e.objects)) as Record<
-      string,
-      SceneObjectOverride
-    >,
-    updatedAt: e.updatedAt,
-  };
+  if (!e || typeof e !== 'object') return { objects: {} };
+  return JSON.parse(
+    JSON.stringify({
+      objects: e.objects ?? {},
+      ...(e.lighting ? { lighting: e.lighting } : {}),
+      ...(e.shotOverrides ? { shotOverrides: e.shotOverrides } : {}),
+      ...(e.updatedAt ? { updatedAt: e.updatedAt } : {}),
+    }),
+  ) as SceneEdits;
 }
 
 export default function App() {
@@ -64,11 +102,26 @@ export default function App() {
   const [gizmoMode, setGizmoMode] = useState<GizmoMode>('translate');
   const [snapEnabled, setSnapEnabled] = useState(false);
   const [selectedObjectId, setSelectedObjectId] = useState<string | null>(null);
-  const [editableObjects, setEditableObjects] = useState<EditableObjectInfo[]>([]);
+  const [editableObjects, setEditableObjects] = useState<EditableObjectInfo[]>(
+    [],
+  );
 
-  const [sceneEdits, setSceneEdits] = useState<SceneEdits>(EMPTY_EDITS);
-  const [undoStack, setUndoStack] = useState<SceneEdits[]>([]);
+  // 50-step immutable Undo / Redo history for SceneEdits
+  const [editsHistory, setEditsHistory] = useState<HistoryState<SceneEdits>>(
+    () => createHistory(EMPTY_EDITS),
+  );
+  const sceneEdits = editsHistory.present;
   const [hasUnsavedEdits, setHasUnsavedEdits] = useState(false);
+
+  // Local Studio Settings + Modals + 15-Step Onboarding Tutorial
+  const [studioSettings, setStudioSettings] = useState<StudioSettings>(() =>
+    loadStudioSettings(),
+  );
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [tutorialOpen, setTutorialOpen] = useState<boolean>(
+    () => !isTutorialSeen(),
+  );
+  const [tutorialStep, setTutorialStep] = useState(0);
 
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [activeJob, setActiveJob] = useState<RenderJob | null>(null);
@@ -86,8 +139,7 @@ export default function App() {
 
   const hydrateProjectState = useCallback((detail: ProjectDetail) => {
     setProject(detail);
-    setSceneEdits(cloneEdits(detail.meta.sceneEdits));
-    setUndoStack([]);
+    setEditsHistory(createHistory(cloneEdits(detail.meta.sceneEdits)));
     setHasUnsavedEdits(false);
     setSelectedObjectId(null);
     setFrame(0);
@@ -162,25 +214,92 @@ export default function App() {
     () => parseSetKits(project?.files['set.tsx'] ?? ''),
     [project],
   );
-  const activeKits = project?.meta.kits?.length ? project.meta.kits : setInfo.kits;
+  const activeKits = project?.meta.kits?.length
+    ? project.meta.kits
+    : setInfo.kits;
   const lightTier: LightTier = project?.meta.lightTier ?? 'full';
   const voiceAudioUrl = project?.meta.voiceFile
     ? `/api/audio/${project.meta.voiceFile}`
     : null;
 
-  // ---------- Scene Edit Helpers ----------
+  const activeTod = useMemo(() => {
+    const tSec = frame / (timeline.fps || 30);
+    return getTodAtSeconds(look, tSec);
+  }, [frame, timeline.fps, look]);
+
+  const effectiveLighting: SceneLightingConfig = useMemo(
+    () =>
+      sceneEdits.lighting ??
+      createLightingConfig(defaultPresetForTod(activeTod)),
+    [sceneEdits.lighting, activeTod],
+  );
+
+  // ---------- Scene Edit Helpers (50-step Immutable Undo / Redo) ----------
 
   const commitSceneEdits = useCallback(
     (updater: (prev: SceneEdits) => SceneEdits) => {
-      setSceneEdits((prev) => {
-        const next = updater(prev);
-        setUndoStack((stack) => [...stack.slice(-24), cloneEdits(prev)]);
-        setHasUnsavedEdits(true);
-        return next;
+      setEditsHistory((hist) => {
+        const next = updater(cloneEdits(hist.present));
+        return pushHistory(hist, next);
       });
+      setHasUnsavedEdits(true);
     },
     [],
   );
+
+  const handleUndo = useCallback(() => {
+    setEditsHistory((hist) => {
+      if (!hasUndo(hist)) return hist;
+      setHasUnsavedEdits(true);
+      return undoHistory(hist);
+    });
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    setEditsHistory((hist) => {
+      if (!hasRedo(hist)) return hist;
+      setHasUnsavedEdits(true);
+      return redoHistory(hist);
+    });
+  }, []);
+
+  // Global Ctrl+Z / Ctrl+Y / W / E / R shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName ?? '';
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          handleRedo();
+        } else {
+          handleUndo();
+        }
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        const k = e.key.toLowerCase();
+        if (k === 'w') setGizmoMode('translate');
+        else if (k === 'e') setGizmoMode('rotate');
+        else if (k === 'r') setGizmoMode('scale');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleUndo, handleRedo]);
 
   const handleTransformObject = useCallback(
     (objectId: string, transform: SceneTransform) => {
@@ -205,19 +324,28 @@ export default function App() {
     [commitSceneEdits],
   );
 
-  const handleUndo = useCallback(() => {
-    setUndoStack((stack) => {
-      if (stack.length === 0) return stack;
-      const previous = stack[stack.length - 1];
-      setSceneEdits(previous);
-      setHasUnsavedEdits(true);
-      return stack.slice(0, -1);
-    });
-  }, []);
+  const handleChangeLighting = useCallback(
+    (lighting: SceneLightingConfig) => {
+      commitSceneEdits((prev) => updateSceneLighting(prev, lighting));
+    },
+    [commitSceneEdits],
+  );
+
+  const handleUpdateShotOverride = useCallback(
+    (shotName: string, override: ShotCameraOverride | null) => {
+      commitSceneEdits((prev) =>
+        updateShotCameraOverride(prev, shotName, override),
+      );
+    },
+    [commitSceneEdits],
+  );
 
   const handleResetSet = useCallback(() => {
     commitSceneEdits(() => ({ objects: {} }));
-    showNotice('info', 'Reset all object positions and material overrides. Click Save Set to persist.');
+    showNotice(
+      'info',
+      'Reset all object positions, materials, and lighting overrides. Click Save Set to persist.',
+    );
   }, [commitSceneEdits, showNotice]);
 
   const handleSaveSet = useCallback(async () => {
@@ -230,15 +358,49 @@ export default function App() {
         sceneEdits,
       );
       setProject(updated);
-      setSceneEdits(cloneEdits(updated.meta.sceneEdits));
+      setEditsHistory(createHistory(cloneEdits(updated.meta.sceneEdits)));
       setHasUnsavedEdits(false);
-      showNotice('info', 'Set layout and object overrides saved.');
+      showNotice('info', 'Set layout, materials, and lighting saved.');
     } catch (err) {
       showNotice('error', err instanceof Error ? err.message : String(err));
     } finally {
       setBusyAction(null);
     }
   }, [project, sceneEdits, showNotice]);
+
+  const handleUpdateSettings = useCallback((next: StudioSettings) => {
+    setStudioSettings(next);
+    saveStudioSettings(next);
+  }, []);
+
+  const toggleLightingMeter = useCallback(() => {
+    setStudioSettings((prev) => {
+      const next = { ...prev, showLightingMeter: !prev.showLightingMeter };
+      saveStudioSettings(next);
+      return next;
+    });
+  }, []);
+
+  const toggleCaptions = useCallback(() => {
+    setStudioSettings((prev) => {
+      const next = { ...prev, showCaptions: !prev.showCaptions };
+      saveStudioSettings(next);
+      return next;
+    });
+  }, []);
+
+  // ---------- Onboarding Tutorial Handlers ----------
+
+  const openTutorial = useCallback(() => {
+    resetTutorialSeen();
+    setTutorialStep(0);
+    setTutorialOpen(true);
+  }, []);
+
+  const closeTutorial = useCallback(() => {
+    markTutorialSeen();
+    setTutorialOpen(false);
+  }, []);
 
   // ---------- Workflow Handlers ----------
 
@@ -263,14 +425,20 @@ export default function App() {
   const handleSaveScript = async (script: string) => {
     if (!project) return;
     try {
-      const { meta } = await studioApi.updateProjectMeta(project.id, { script });
+      const { meta } = await studioApi.updateProjectMeta(project.id, {
+        script,
+      });
       setProject((prev) => (prev ? { ...prev, meta } : prev));
     } catch (err) {
       showNotice('error', err instanceof Error ? err.message : String(err));
     }
   };
 
-  const handleGenerateScene = async (script: string, moodPrompt: string) => {
+  const handleGenerateScene = async (
+    script: string,
+    moodPrompt: string,
+    attachments: AttachedFileRef[],
+  ) => {
     if (!project) return;
     setBusyAction('generate-code');
     setNotice(null);
@@ -282,6 +450,7 @@ export default function App() {
         projectId: project.id,
         extraPrompt: moodPrompt,
         autoEstimateTimeline: true,
+        attachments: attachments.length > 0 ? attachments : undefined,
       });
       hydrateProjectState(res.project);
       void refreshProjectsList();
@@ -308,7 +477,7 @@ export default function App() {
       void refreshProjectsList();
       showNotice(
         'info',
-        `Voiceover aligned (${res.durationSec.toFixed(1)}s, ${res.wordCount} words).`,
+        `Voiceover aligned via ${res.engineUsed} (${res.durationSec.toFixed(1)}s, ${res.wordCount} words).`,
       );
     } catch (err) {
       showNotice('error', err instanceof Error ? err.message : String(err));
@@ -320,6 +489,7 @@ export default function App() {
   const handleRunPartPrompt = async (
     target: EditableObjectInfo,
     prompt: string,
+    attachments: AttachedFileRef[],
   ) => {
     if (!project) return;
     setBusyAction('edit-part');
@@ -331,6 +501,7 @@ export default function App() {
         targetKind: target.kind,
         prompt,
         currentOverride: sceneEdits.objects[target.id],
+        attachments: attachments.length > 0 ? attachments : undefined,
       });
       commitSceneEdits((prev) =>
         mergeSceneOverride(prev, target.id, res.patch),
@@ -350,7 +521,6 @@ export default function App() {
     setActiveStep('render');
     setNotice(null);
     try {
-      // Persist any unsaved set edits automatically before exporting
       if (hasUnsavedEdits) {
         const { project: saved } = await studioApi.saveSceneEdits(
           project.id,
@@ -412,13 +582,16 @@ export default function App() {
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[#0B0F17] text-slate-100">
       {/* Strict 3-Zone Top Bar */}
-      <header className="flex h-14 shrink-0 items-center justify-between gap-6 border-b border-[#232D3F] bg-[#0B0F17] px-5">
+      <header
+        data-tutorial-target="top-bar"
+        className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-[#232D3F] bg-[#0B0F17] px-4 lg:px-5"
+      >
         {/* Zone 1: Brand + Compact Project Selector */}
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="font-display text-base font-bold tracking-tight text-slate-100 whitespace-nowrap shrink-0">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="font-display shrink-0 whitespace-nowrap text-base font-bold tracking-tight text-slate-100">
             AnimatedShorts Studio
           </span>
-          <span className="hidden sm:inline text-[#2A3549]" aria-hidden="true">
+          <span className="hidden text-[#2A3549] sm:inline" aria-hidden="true">
             /
           </span>
           <div className="flex items-center gap-1.5">
@@ -429,7 +602,7 @@ export default function App() {
               id="project-selector"
               value={project?.id ?? ''}
               onChange={(e) => void loadProject(e.target.value)}
-              className="max-w-[165px] rounded-md border border-[#232D3F] bg-[#131924] px-2.5 py-1 font-mono text-xs text-slate-100 focus:border-amber-500 focus:outline-none"
+              className="max-w-[155px] rounded-md border border-[#232D3F] bg-[#131924] px-2.5 py-1 font-mono text-xs text-slate-100 focus:border-amber-500 focus:outline-none"
             >
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -449,10 +622,10 @@ export default function App() {
           </div>
         </div>
 
-        {/* Zone 2: 4 Clean Single-Line Workflow Links */}
+        {/* Zone 2: 5 Clean Single-Line Workflow Links */}
         <nav
           aria-label="Studio workflow"
-          className="flex items-center gap-6 text-sm font-medium"
+          className="flex items-center gap-5 text-sm font-medium"
         >
           {STEPS.map((step) => {
             const active = activeStep === step.id;
@@ -463,7 +636,7 @@ export default function App() {
                 onClick={() => setActiveStep(step.id)}
                 aria-current={active ? 'page' : undefined}
                 data-testid={`nav-${step.id}`}
-                className={`relative py-4 text-sm transition-colors whitespace-nowrap shrink-0 ${
+                className={`relative shrink-0 whitespace-nowrap py-4 text-sm transition-colors ${
                   active
                     ? 'text-amber-400'
                     : 'text-slate-400 hover:text-slate-100'
@@ -478,21 +651,44 @@ export default function App() {
           })}
         </nav>
 
-        {/* Zone 3: Single Primary Render CTA */}
-        <button
-          type="button"
-          disabled={!project || Boolean(busyAction)}
-          onClick={() => setActiveStep('render')}
-          className="rounded-md bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 transition-colors hover:bg-amber-400 disabled:opacity-40 whitespace-nowrap shrink-0"
-        >
-          Render 9:16 Video
-        </button>
+        {/* Zone 3: Help (?), Settings (Gear), Primary Render CTA */}
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={openTutorial}
+            aria-label="Open 15-Step Onboarding Tutorial"
+            title="Getting Started Tutorial (15 steps)"
+            data-testid="open-tutorial-btn"
+            className="flex h-8 w-8 items-center justify-center rounded-md border border-[#232D3F] bg-[#131924] text-slate-300 transition-colors hover:border-amber-500/60 hover:text-amber-300"
+          >
+            <HelpCircle className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="Open Studio Settings"
+            title="Settings (AI Model, Whisper, Grid Snap & Export)"
+            data-testid="open-settings-btn"
+            data-tutorial-target="settings-btn"
+            className="flex h-8 w-8 items-center justify-center rounded-md border border-[#232D3F] bg-[#131924] text-slate-300 transition-colors hover:border-amber-500/60 hover:text-amber-300"
+          >
+            <Settings className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            disabled={!project || Boolean(busyAction)}
+            onClick={() => setActiveStep('render')}
+            className="shrink-0 whitespace-nowrap rounded-md bg-amber-500 px-3.5 py-2 text-xs font-semibold text-slate-950 transition-colors hover:bg-amber-400 disabled:opacity-40"
+          >
+            Render 9:16 Video
+          </button>
+        </div>
       </header>
 
       {/* Main 2-Pane Studio: Compact Left Control Rail + Dominant Right 3D Stage */}
       <main className="flex min-h-0 flex-1 flex-col lg:flex-row">
         {/* Left Control Rail */}
-        <aside className="flex w-full shrink-0 flex-col border-b border-[#232D3F] bg-[#131924] lg:w-[370px] lg:border-r lg:border-b-0 xl:w-[390px]">
+        <aside className="flex w-full shrink-0 flex-col border-b border-[#232D3F] bg-[#131924] lg:w-[375px] lg:border-r lg:border-b-0 xl:w-[395px]">
           {notice && (
             <div
               role="status"
@@ -534,17 +730,38 @@ export default function App() {
                 objects={editableObjects}
                 selectedObjectId={selectedObjectId}
                 onSelectObject={setSelectedObjectId}
+                currentOverride={
+                  selectedObjectId
+                    ? sceneEdits.objects[selectedObjectId]
+                    : undefined
+                }
                 gizmoMode={gizmoMode}
                 onChangeGizmoMode={setGizmoMode}
                 snapEnabled={snapEnabled}
                 onToggleSnap={() => setSnapEnabled((s) => !s)}
+                gridMoveSnap={studioSettings.gridMoveSnap}
+                gridRotSnapDeg={studioSettings.gridRotSnapDeg}
                 onTransformObject={handleTransformObject}
+                onApplyPatch={handleApplyPartPatch}
+                onResetPart={handleResetPart}
                 onOpenPartEditor={() => setActiveStep('part')}
                 hasUnsavedEdits={hasUnsavedEdits}
-                canUndo={undoStack.length > 0}
+                canUndo={hasUndo(editsHistory)}
+                canRedo={hasRedo(editsHistory)}
                 busyAction={busyAction}
                 onUndo={handleUndo}
+                onRedo={handleRedo}
                 onResetSet={handleResetSet}
+                onSaveSet={handleSaveSet}
+              />
+            ) : activeStep === 'lighting' ? (
+              <LightingPanel
+                lighting={effectiveLighting}
+                onChangeLighting={handleChangeLighting}
+                showLightingMeter={studioSettings.showLightingMeter}
+                onToggleLightingMeter={toggleLightingMeter}
+                hasUnsavedEdits={hasUnsavedEdits}
+                busyAction={busyAction}
                 onSaveSet={handleSaveSet}
               />
             ) : activeStep === 'part' ? (
@@ -580,7 +797,10 @@ export default function App() {
         </aside>
 
         {/* Right Live 3D Stage & Playback Timeline */}
-        <section className="min-h-[480px] min-w-0 flex-1 lg:min-h-0">
+        <section
+          data-tutorial-target="stage-viewport"
+          className="min-h-[480px] min-w-0 flex-1 lg:min-h-0"
+        >
           <StageViewport
             timeline={timeline}
             stageCode={project?.files['stage.ts'] ?? ''}
@@ -597,10 +817,17 @@ export default function App() {
             onChangeViewMode={setViewMode}
             gizmoMode={gizmoMode}
             snapEnabled={snapEnabled}
+            gridMoveSnap={studioSettings.gridMoveSnap}
+            gridRotSnapDeg={studioSettings.gridRotSnapDeg}
+            showLightingMeter={studioSettings.showLightingMeter}
+            onToggleLightingMeter={toggleLightingMeter}
+            showCaptions={studioSettings.showCaptions}
+            onToggleCaptions={toggleCaptions}
             selectedObjectId={selectedObjectId}
             onSelectObject={handleSelectObjectFromViewport}
             sceneEdits={sceneEdits}
             onTransformObject={handleTransformObject}
+            onUpdateShotOverride={handleUpdateShotOverride}
             onObjectsChange={setEditableObjects}
           />
         </section>
@@ -611,6 +838,23 @@ export default function App() {
         busy={busyAction === 'create-project'}
         onClose={() => setNewProjectOpen(false)}
         onCreate={handleCreateProject}
+      />
+
+      <SettingsModal
+        open={settingsOpen}
+        settings={studioSettings}
+        onClose={() => setSettingsOpen(false)}
+        onUpdateSettings={handleUpdateSettings}
+        onReplayTutorial={openTutorial}
+      />
+
+      <OnboardingTutorial
+        open={tutorialOpen}
+        stepIndex={tutorialStep}
+        onChangeStep={setTutorialStep}
+        onSyncRailStep={setActiveStep}
+        onFinish={closeTutorial}
+        onSkip={closeTutorial}
       />
     </div>
   );

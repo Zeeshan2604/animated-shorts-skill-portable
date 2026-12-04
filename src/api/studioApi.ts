@@ -1,4 +1,5 @@
 import type {
+  AttachedFileRef,
   CharacterDef,
   EnvironmentKitDef,
   GateReport,
@@ -13,6 +14,21 @@ import type {
   ToolchainInfo,
 } from '../types/studio';
 
+export interface ServerSettingsStatusDto {
+  geminiModel: string;
+  geminiEnvConfigured: boolean;
+  geminiOverrideConfigured: boolean;
+  geminiOverrideMasked: string;
+  openaiConfigured: boolean;
+  openaiMasked: string;
+  whisperBin: string;
+  whisperModel: string;
+  whisperBinFound: boolean;
+  whisperBinResolved: string | null;
+  whisperModelFound: boolean;
+  useGeminiAudioFallback: boolean;
+}
+
 async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
   const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
@@ -24,6 +40,32 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const studioApi = {
   getToolchain: () => apiFetch<ToolchainInfo>('/api/toolchain'),
+
+  getSettings: () => apiFetch<ServerSettingsStatusDto>('/api/settings'),
+
+  saveSettings: (payload: {
+    geminiModel?: string;
+    geminiApiKeyOverride?: string;
+    openaiApiKey?: string;
+    whisperBin?: string;
+    whisperModel?: string;
+    useGeminiAudioFallback?: boolean;
+  }) =>
+    apiFetch<ServerSettingsStatusDto>('/api/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  testAiConnection: (payload?: { model?: string; apiKeyOverride?: string }) =>
+    apiFetch<{ ok: boolean; model: string; message: string }>(
+      '/api/settings/test-ai',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload ?? {}),
+      },
+    ),
 
   installStudioEngine: () =>
     apiFetch<{ ok: boolean; toolchain: ToolchainInfo; logs: string[] }>(
@@ -96,6 +138,7 @@ export const studioApi = {
       currentOverride?: SceneObjectOverride;
       prompt: string;
       shotName?: string;
+      attachments?: AttachedFileRef[];
     },
   ) =>
     apiFetch<{ summary: string; patch: Partial<SceneObjectOverride> }>(
@@ -191,6 +234,7 @@ export const studioApi = {
     selectedCast?: string[];
     selectedKits?: string[];
     instructions?: string;
+    attachments?: AttachedFileRef[];
   }) =>
     apiFetch<{
       title: string;
@@ -214,6 +258,7 @@ export const studioApi = {
     projectId: string;
     extraPrompt?: string;
     autoEstimateTimeline?: boolean;
+    attachments?: AttachedFileRef[];
   }) =>
     apiFetch<{ summary: string; project: ProjectDetail }>(
       '/api/ai/generate-code',

@@ -37,7 +37,8 @@ export type RcMatKind =
   | 'fabric'
   | 'ceramic'
   | 'paper'
-  | 'foliage';
+  | 'foliage'
+  | 'emissive';
 
 export type SkyEnvMode = 'day' | 'golden' | 'night' | 'interior';
 
@@ -440,6 +441,13 @@ export const RC_MAT: Record<RcMatKind, THREE.MeshPhysicalMaterialParameters> = {
     envMapIntensity: 1.05,
   },
   paper: { roughness: 0.94, metalness: 0.0, envMapIntensity: 0.18 },
+  emissive: {
+    roughness: 0.25,
+    metalness: 0.0,
+    emissive: new THREE.Color('#ffbe68'),
+    emissiveIntensity: 0.9,
+    envMapIntensity: 0.4,
+  },
 };
 
 const MAT_TO_MAP: Partial<Record<RcMatKind, RcMapKind>> = {
@@ -635,16 +643,52 @@ export function createSkyEnv(
   return envTarget.texture;
 }
 
+const customTextureCache = new Map<string, THREE.Texture>();
+
 /**
- * Calibrated subtle RC_GRADE split-tone & gentle vignette (0.13) shader pass — zero whiteout glare.
+ * Loads and caches a custom uploaded image data URL (Diffuse, Normal, Roughness, or Height map)
+ * for per-object PBR overrides.
+ */
+export function loadCustomTextureFromDataUrl(
+  dataUrl: string,
+  srgb = true,
+  onReady?: () => void,
+): THREE.Texture {
+  const key = `${srgb ? 'srgb' : 'lin'}:${dataUrl.slice(0, 64)}:${dataUrl.length}`;
+  const existing = customTextureCache.get(key);
+  if (existing) return existing;
+
+  const tex = new THREE.Texture();
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.userData.cachedRcMap = true;
+
+  const img = new Image();
+  img.onload = () => {
+    tex.image = img;
+    tex.needsUpdate = true;
+    onReady?.();
+  };
+  img.src = dataUrl;
+
+  customTextureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Calibrated Rick's Clips RC_GRADE split-tone, saturation, contrast, lifted black floor (p1 >= 0.05),
+ * and gentle vignette shader pass — zero whiteout glare and zero crushed blacks.
  */
 export const RC_GRADE_SHADER = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
-    uShadowTint: { value: new THREE.Vector3(0.97, 0.98, 1.03) },
+    uShadowTint: { value: new THREE.Vector3(0.98, 0.93, 1.05) },
     uWarmHi: { value: new THREE.Vector3(1.02, 1.005, 0.985) },
-    uVignette: { value: 0.13 },
-    uContrast: { value: 1.03 },
+    uVignette: { value: 0.11 },
+    uContrast: { value: 1.04 },
+    uSaturation: { value: 1.03 },
+    uLift: { value: 0.06 },
   },
   vertexShader: `
     varying vec2 vUv;
@@ -659,16 +703,26 @@ export const RC_GRADE_SHADER = {
     uniform vec3 uWarmHi;
     uniform float uVignette;
     uniform float uContrast;
+    uniform float uSaturation;
+    uniform float uLift;
     varying vec2 vUv;
     void main() {
       vec4 tex = texture2D(tDiffuse, vUv);
       vec3 col = tex.rgb;
       float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col *= mix(uShadowTint, uWarmHi, smoothstep(0.18, 0.85, lum));
+      // Saturation adjustment
+      col = mix(vec3(lum), col, uSaturation);
+      // Split-tone shadow (plum/indigo) -> highlight warmth
+      col *= mix(uShadowTint, uWarmHi, smoothstep(0.16, 0.84, lum));
+      // Contrast around mid-grey
       col = (col - 0.5) * uContrast + 0.5;
+      // Soft black-floor lift so shadows never crush below Rick's Clips p1 >= 0.05
+      vec3 liftedTint = clamp(uShadowTint * vec3(0.92, 0.88, 1.04), 0.7, 1.2);
+      col = mix(vec3(uLift) * liftedTint, vec3(1.0), clamp(col, 0.0, 1.0));
+      // Gentle vignette
       vec2 d = vUv - 0.5;
-      float vig = 1.0 - dot(d, d) * uVignette * 2.2;
-      col *= clamp(vig, 0.82, 1.0);
+      float vig = 1.0 - dot(d, d) * uVignette * 2.1;
+      col *= clamp(vig, 0.56, 1.0);
       gl_FragColor = vec4(clamp(col, 0.0, 1.0), tex.a);
     }
   `,

@@ -2,6 +2,8 @@
 // Per-frame FACE LIGHT: renders each head + hat cut-out card as a softly lit ball in card space,
 // with directional + form + chin falloff, directional shadow map sampling, and analytic hat-brim occlusion.
 import * as THREE from 'three';
+import type { SceneLightingConfig } from '../types/studio';
+import { sunSphericalToCartesian } from './lightingPresets';
 
 export type Tod = 'day' | 'golden' | 'workshop' | 'indoor';
 
@@ -108,6 +110,65 @@ export function setFaceLight(tod: Tod, k = 0, sun?: THREE.Vector3) {
   else FACE_U.fLamp.value.set(0, 0, 0, 0);
 }
 
+export function setFaceLightFromConfig(lighting: SceneLightingConfig) {
+  const [sx, sy, sz] = sunSphericalToCartesian(
+    lighting.sunAzimuth,
+    lighting.sunElevation,
+    18,
+  );
+  FACE_U.fSun.value.set(sx, sy, sz).normalize();
+
+  const sunC = new THREE.Color(lighting.sunColor);
+  const shRgb = lighting.shadowTintRgb ?? [0.96, 0.94, 1.05];
+  const hiRgb = lighting.highlightTintRgb ?? [1.02, 1.0, 0.98];
+
+  // Keep faces bright/clean while picking up gentle warm/cool directional tint
+  const litR = Math.min(1.06, Math.max(0.76, (0.72 + sunC.r * 0.34) * hiRgb[0]));
+  const litG = Math.min(1.06, Math.max(0.74, (0.72 + sunC.g * 0.34) * hiRgb[1]));
+  const litB = Math.min(1.06, Math.max(0.76, (0.72 + sunC.b * 0.34) * hiRgb[2]));
+
+  const isDark =
+    lighting.presetId === 'night_dark' || lighting.presetId === 'evening_dusk';
+  const rimBase = isDark ? 0.68 : 0.72;
+  const castBase = isDark ? 0.66 : 0.76;
+  const castRimBase = isDark ? 0.54 : 0.62;
+
+  FACE_U.fLitMul.value.set(litR, litG, litB);
+  FACE_U.fRimMul.value.set(
+    rimBase * shRgb[0],
+    rimBase * 0.94 * shRgb[1],
+    rimBase * 0.98 * shRgb[2],
+  );
+  FACE_U.fCastMul.value.set(
+    castBase * shRgb[0],
+    castBase * 0.94 * shRgb[1],
+    castBase * 0.98 * shRgb[2],
+  );
+  FACE_U.fCastRimMul.value.set(
+    castRimBase * shRgb[0],
+    castRimBase * 0.92 * shRgb[1],
+    castRimBase * 0.98 * shRgb[2],
+  );
+  FACE_U.fShape.value.set(-0.68, 0.52, 0.48, 0.45);
+  FACE_U.fCastK.value = Math.max(0.25, Math.min(1.0, lighting.shadowStrength));
+  FACE_U.fChinK.value = 0.72;
+  FACE_U.fFormK.value = 0.66;
+  FACE_U.fDirK.value = 0.74;
+  FACE_U.fDbg.value = 0;
+
+  const activePractical = lighting.practicals?.find((p) => p.enabled && p.intensity > 0.6);
+  if (activePractical && isDark) {
+    FACE_U.fLamp.value.set(
+      activePractical.pos[0],
+      activePractical.pos[1],
+      activePractical.pos[2],
+      0.38,
+    );
+  } else {
+    FACE_U.fLamp.value.set(0, 0, 0, 0);
+  }
+}
+
 export function lightInCard(
   charPos: M3 | THREE.Vector3,
   cam: THREE.Vector3,
@@ -156,7 +217,7 @@ export type FaceDims = {
   ay: number;
   rx: number;
   ry: number;
-  kind: 'head' | 'hat';
+  kind: 'head' | 'hat' | 'body';
   brim?: { y: number; R: number };
 };
 
@@ -189,12 +250,33 @@ const FRAG_MAIN = /* glsl */ `
     vec2 fhu = vec2(fcm.x / fR.x, -fcm.y / fR.y);
     vec3 fL = normalize(vec3(vFL.xy, max(vFL.z, fShape.z)));
     vec3 fn;
-    if (fR.z < 0.5) { float r2 = dot(fhu, fhu); fn = r2 < 1.0 ? vec3(fhu, sqrt(1.0 - r2)) : normalize(vec3(fhu, 0.0)); }
-    else { float u = clamp(fhu.x / 1.45, -1.0, 1.0); fn = normalize(vec3(u, 0.45, sqrt(max(1.0 - u * u, 0.0)))); }
+    bool isBody = fR.z > 1.5;
+    bool isHat = fR.z > 0.5 && fR.z < 1.5;
+    if (!isBody && !isHat) {
+      float r2 = dot(fhu, fhu);
+      fn = r2 < 1.0 ? vec3(fhu, sqrt(1.0 - r2)) : normalize(vec3(fhu, 0.0));
+    } else if (isHat) {
+      float u = clamp(fhu.x / 1.45, -1.0, 1.0);
+      fn = normalize(vec3(u, 0.45, sqrt(max(1.0 - u * u, 0.0))));
+    } else {
+      // Soft cylindrical torso normal for smooth gradient shadow falloff across clothes/body
+      float u = clamp(fhu.x / 1.18, -1.0, 1.0);
+      float v = clamp((fhu.y - 0.15) * 0.28, -0.35, 0.35);
+      fn = normalize(vec3(u, v, sqrt(max(1.0 - u * u, 0.08))));
+    }
     float fLit = 1.0 - fDirK * (1.0 - smoothstep(fShape.x, fShape.y, dot(fn, fL)));
-    if (fR.z < 0.5) { float fr = length(fhu - vec2(fL.x, fL.y) * 0.22 - vec2(0.0, 0.12)); fLit = min(fLit, 1.0 - fFormK * smoothstep(0.1, 0.9, fr)); }
-    fLit = max(fLit, 0.35);
-    if (fR.z < 0.5) fLit = min(fLit, 1.0 - fChinK * (1.0 - smoothstep(-1.0, -0.05, fn.y)));
+    if (!isBody && !isHat) {
+      float fr = length(fhu - vec2(fL.x, fL.y) * 0.22 - vec2(0.0, 0.12));
+      fLit = min(fLit, 1.0 - fFormK * smoothstep(0.1, 0.9, fr));
+    } else if (isBody) {
+      // Subtle soft collar/head drop shadow + gentle vertical gradient down torso
+      float neckShade = smoothstep(0.55, 1.05, fhu.y);
+      float hemFade = smoothstep(-1.15, -0.35, fhu.y);
+      fLit = mix(fLit * 0.88, fLit, hemFade);
+      fLit *= (1.0 - 0.16 * neckShade);
+    }
+    fLit = max(fLit, isBody ? 0.32 : 0.36);
+    if (!isBody && !isHat) fLit = min(fLit, 1.0 - fChinK * (1.0 - smoothstep(-1.0, -0.05, fn.y)));
     float fVis = 1.0;
     #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
       DirectionalLightShadow fds = directionalLightShadows[ 0 ];
@@ -202,7 +284,7 @@ const FRAG_MAIN = /* glsl */ `
     #endif
     fVis = mix(1.0, fVis, fCastK);
     float fOcc = 0.0;
-    if (fBrim.z > 0.5 && fR.z < 0.5 && fhu.y < fBrim.x && fL.y > 0.05) {
+    if (fBrim.z > 0.5 && !isBody && !isHat && fhu.y < fBrim.x && fL.y > 0.05) {
       float r2 = dot(fhu, fhu), fz = sqrt(max(1.0 - r2, 0.0));
       float t = (fBrim.x - fhu.y) / fL.y;
       vec2 fh = vec2(fhu.x + t * fL.x, fz + t * fL.z);
@@ -210,7 +292,7 @@ const FRAG_MAIN = /* glsl */ `
       fOcc = 1.0 - smoothstep(fBrim.y - pen, fBrim.y + pen * 0.5, length(fh));
     }
     float fAO = 0.0;
-    if (fBrim.z > 0.5 && fR.z < 0.5) fAO = 1.0 - smoothstep(0.12, 0.55, fBrim.x - fhu.y);
+    if (fBrim.z > 0.5 && !isBody && !isHat) fAO = 1.0 - smoothstep(0.12, 0.55, fBrim.x - fhu.y);
     float fSun = fVis * (1.0 - fOcc * fShape.w) * (1.0 - fAO * fBrim.w);
     vec3 fInSun = mix(fRimMul, fLitMul, fLit), fInShade = mix(fCastRimMul, fCastMul, fLit);
     outgoingLight = diffuseColor.rgb * mix(fInShade, fInSun, fSun);
@@ -233,9 +315,10 @@ export function faceMaterial(
     side: THREE.DoubleSide,
     toneMapped,
   });
+  const kindCode = d.kind === 'body' ? 2 : d.kind === 'hat' ? 1 : 0;
   const own = {
     fHead: { value: new THREE.Vector4(d.w, d.h, d.ax, d.ay) },
-    fR: { value: new THREE.Vector4(d.rx, d.ry, d.kind === 'hat' ? 1 : 0, 0) },
+    fR: { value: new THREE.Vector4(d.rx, d.ry, kindCode, 0) },
     fBrim: {
       value: new THREE.Vector4(
         d.brim?.y ?? 0,
@@ -267,6 +350,6 @@ export function faceMaterial(
       .replace('#include <common>', '#include <common>\n' + FRAG_PARS)
       .replace('#include <opaque_fragment>', FRAG_MAIN + '\n#include <opaque_fragment>');
   };
-  m.customProgramCacheKey = () => 'faceLight1';
+  m.customProgramCacheKey = () => 'faceLight2';
   return m;
 }

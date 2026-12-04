@@ -2,7 +2,9 @@ import type {
   ParsedPerson,
   RcMaterialClass,
   SceneEdits,
+  SceneLightingConfig,
   SceneObjectOverride,
+  ShotCameraOverride,
 } from '../types/studio';
 
 export const EMPTY_SCENE_EDITS: SceneEdits = {
@@ -28,8 +30,15 @@ export function mergeSceneOverride(
           },
         }
       : {}),
+    ...(patch.uvRepeat
+      ? { uvRepeat: [...patch.uvRepeat] as [number, number] }
+      : {}),
+    ...(patch.customMaps
+      ? { customMaps: { ...(existing.customMaps ?? {}), ...patch.customMaps } }
+      : {}),
   };
   return {
+    ...edits,
     objects: {
       ...prev,
       [objectId]: nextObj,
@@ -45,13 +54,55 @@ export function clearSceneOverride(
   const next = { ...(edits?.objects ?? {}) };
   delete next[objectId];
   return {
+    ...edits,
     objects: next,
     updatedAt: new Date().toISOString(),
   };
 }
 
+export function updateSceneLighting(
+  edits: SceneEdits | undefined,
+  lighting: SceneLightingConfig | undefined,
+): SceneEdits {
+  return {
+    ...(edits ?? EMPTY_SCENE_EDITS),
+    objects: { ...(edits?.objects ?? {}) },
+    lighting: lighting
+      ? {
+          ...lighting,
+          shadowTintRgb: [...lighting.shadowTintRgb] as [number, number, number],
+          highlightTintRgb: [...lighting.highlightTintRgb] as [number, number, number],
+          practicals: lighting.practicals.map((p) => ({
+            ...p,
+            pos: [...p.pos] as [number, number, number],
+          })),
+        }
+      : undefined,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function updateShotCameraOverride(
+  edits: SceneEdits | undefined,
+  shotName: string,
+  override: ShotCameraOverride | null,
+): SceneEdits {
+  const prevShots = { ...(edits?.shotOverrides ?? {}) };
+  if (override) {
+    prevShots[shotName] = { ...override };
+  } else {
+    delete prevShots[shotName];
+  }
+  return {
+    ...(edits ?? EMPTY_SCENE_EDITS),
+    objects: { ...(edits?.objects ?? {}) },
+    shotOverrides: prevShots,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
 /**
- * Applies saved character overrides (position, action, expression, look, view, outfit color)
+ * Applies saved character overrides (position, action, expression, look, view, flush, sweat, steam, outfit color)
  * onto a parsed stage character without mutating the source object.
  */
 export function applyCharacterOverride(
@@ -66,6 +117,9 @@ export function applyCharacterOverride(
     ...(override.expr ? { expr: override.expr } : {}),
     ...(typeof override.look === 'number' ? { look: override.look } : {}),
     ...(override.view ? { view: override.view } : {}),
+    ...(typeof override.flush === 'number' ? { flush: override.flush } : {}),
+    ...(typeof override.sweat === 'boolean' ? { sweat: override.sweat } : {}),
+    ...(typeof override.steam === 'boolean' ? { steam: override.steam } : {}),
     ...(override.color ? { colorOverride: override.color } : {}),
   };
 }

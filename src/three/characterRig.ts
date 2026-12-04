@@ -1018,7 +1018,7 @@ function viseme(f: number, s: number): Vis {
   const k = Math.floor((f + s * 5) / 3);
   const h = hash(k * 7.13 + s);
   if (Math.floor((f + s * 11) / 3) % 6 === 5) return 'M';
-  return h < 0.12 ? 'M' : h < 0.55 ? 'A' : h < 0.8 ? 'E' : 'O';
+  return h < 0.12 ? 'M' : h < 0.48 ? 'A' : h < 0.72 ? 'E' : h < 0.88 ? 'O' : 'F';
 }
 
 const SEAT_HIP = 0.5;
@@ -1158,16 +1158,26 @@ const BRIM: Record<string, { y: number; R: number }> = {
 };
 
 function faceDims(p: PartTex): FaceDims | null {
-  const m = /^(head|hat):([a-z0-9_]+):(front|side|back)(?::f[^|]*)?(\|inkM)?$/.exec(
-    p.key,
-  );
+  const m = /^(head|hat|body):([a-z0-9_]+):(front|side|back)/.exec(p.key);
   if (!m) return null;
+  const kind = m[1] as 'head' | 'hat' | 'body';
   const who = m[2] as Who;
   const L = LOOKS[who];
   const S = SHAPES[who];
   if (!L || !S) return null;
+  if (kind === 'body') {
+    return {
+      w: p.w,
+      h: p.h,
+      ax: p.ax,
+      ay: p.ay * 0.52,
+      rx: Math.max(0.16, p.w * 0.38),
+      ry: Math.max(0.24, p.h * 0.45),
+      kind: 'body',
+    };
+  }
   const k = L.headK ?? 1;
-  const brim = m[1] === 'head' && L.hat && m[3] !== 'back' ? BRIM[L.hat] : undefined;
+  const brim = kind === 'head' && L.hat && m[3] !== 'back' ? BRIM[L.hat] : undefined;
   return {
     w: p.w,
     h: p.h,
@@ -1175,7 +1185,7 @@ function faceDims(p: PartTex): FaceDims | null {
     ay: p.ay,
     rx: SK.RX * k * S.w,
     ry: SK.RY * k * S.h,
-    kind: m[1] as 'head' | 'hat',
+    kind,
     brim,
   };
 }
@@ -1213,6 +1223,10 @@ function makePart(
   mesh.position.set((p.w / 2 - p.ax) * sx + x, (p.ay - p.h / 2) * sy + y, z);
   mesh.scale.set(p.w * sx, p.h * sy, 1);
   mesh.layers.set(NOINK);
+  // Allow both head/hat AND body cards to receive soft directional cast shadows
+  if (faceDims(p)) {
+    mesh.receiveShadow = true;
+  }
   mesh.userData.sharedAsset = true;
   return mesh;
 }
@@ -1248,10 +1262,10 @@ const WHO_ALIAS: Record<string, Who> = {
 };
 
 const EXPR_ALIAS: Record<string, Expr> = {
-  skeptical: 'smirk',
-  excited: 'happy',
+  excited: 'laugh',
   calm: 'neutral',
-  scared: 'worried',
+  scared: 'panicked',
+  annoyed: 'deadpan',
 };
 
 export function resolveWho(raw: string): Who {
@@ -1296,6 +1310,8 @@ export function parsedToPersonP(person: ParsedPerson): PersonP {
     watch: person.watch,
     inCar: person.inCar,
     sweat: person.sweat,
+    steam: person.steam,
+    flush: person.flush,
     lantern: person.lantern,
     colorOverride: person.colorOverride,
   };

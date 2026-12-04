@@ -411,92 +411,349 @@ function makeSimpleCardTexture(
 
 // ---------- Composite Reference Props ----------
 
+// Shared cached LatheGeometry profiles for realistic curved bottles, cans, and Maneki-Neko torso
+let cachedBottleGeo: THREE.LatheGeometry | null = null;
+let cachedCanGeo: THREE.LatheGeometry | null = null;
+let cachedNekoBodyGeo: THREE.LatheGeometry | null = null;
+
+function getLatheBottleGeo(): THREE.LatheGeometry {
+  if (cachedBottleGeo) return cachedBottleGeo;
+  const pts = [
+    new THREE.Vector2(0.0, 0.008),   // recessed punt center
+    new THREE.Vector2(0.022, 0.0),   // bottom rim
+    new THREE.Vector2(0.032, 0.008), // lower chime
+    new THREE.Vector2(0.033, 0.135), // straight lower body
+    new THREE.Vector2(0.030, 0.158), // curved shoulder start
+    new THREE.Vector2(0.017, 0.192), // tapered shoulder
+    new THREE.Vector2(0.013, 0.242), // slender neck
+    new THREE.Vector2(0.0155, 0.248), // beaded lip ring
+    new THREE.Vector2(0.0135, 0.254), // top lip
+  ];
+  cachedBottleGeo = new THREE.LatheGeometry(pts, 14);
+  cachedBottleGeo.userData.sharedAsset = true;
+  return cachedBottleGeo;
+}
+
+function getLatheCanGeo(): THREE.LatheGeometry {
+  if (cachedCanGeo) return cachedCanGeo;
+  const pts = [
+    new THREE.Vector2(0.0, 0.004),
+    new THREE.Vector2(0.026, 0.0),
+    new THREE.Vector2(0.031, 0.010),
+    new THREE.Vector2(0.031, 0.102),
+    new THREE.Vector2(0.027, 0.114),
+    new THREE.Vector2(0.025, 0.118),
+    new THREE.Vector2(0.0, 0.116),
+  ];
+  cachedCanGeo = new THREE.LatheGeometry(pts, 14);
+  cachedCanGeo.userData.sharedAsset = true;
+  return cachedCanGeo;
+}
+
+function getNekoBodyGeo(): THREE.LatheGeometry {
+  if (cachedNekoBodyGeo) return cachedNekoBodyGeo;
+  const pts = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.068, 0.002),
+    new THREE.Vector2(0.082, 0.036),
+    new THREE.Vector2(0.080, 0.085),
+    new THREE.Vector2(0.068, 0.135),
+    new THREE.Vector2(0.056, 0.162), // neck tuck
+    new THREE.Vector2(0.0, 0.168),
+  ];
+  cachedNekoBodyGeo = new THREE.LatheGeometry(pts, 18);
+  cachedNekoBodyGeo.userData.sharedAsset = true;
+  return cachedNekoBodyGeo;
+}
+
 /**
- * Adorable sitting calico alley cat (exact reference prop at the hidden exchange window!).
+ * Multi-part glazed porcelain Maneki-Neko Lucky Cat:
+ * Lathe curved torso, smooth ellipsoid head, pointed ears with inner pink recesses,
+ * raised bent beckoning paw, crimson collar + torus ring + golden bell, cobalt forehead details,
+ * whiskers, curved eyes, and gold Koban coin plaque.
+ */
+function buildManekiNeko(maxAniso = 4): THREE.Group {
+  const g = new THREE.Group();
+  const porcelainMat = rcMat('ceramic', { color: '#fffaf0', roughness: 0.14, clearcoat: 0.92 }, 1, maxAniso);
+  const cobaltMat = rcMat('ceramic', { color: '#264b96', roughness: 0.2 }, 1, maxAniso);
+  const pinkMat = rcMat('ceramic', { color: '#e87a8c', roughness: 0.25 }, 1, maxAniso);
+  const redCollarMat = rcMat('fabric', { color: '#c82628', roughness: 0.58 }, 1, maxAniso);
+  const goldMat = rcMat('brass', { color: '#e6b83c', roughness: 0.22, metalness: 0.94 }, 1, maxAniso);
+  const inkMat = rcMat('plastic', { color: '#1b1720', roughness: 0.35 }, 1, maxAniso);
+
+  // Curved Lathe porcelain torso
+  const body = new THREE.Mesh(getNekoBodyGeo(), porcelainMat);
+  body.castShadow = true;
+  body.receiveShadow = true;
+  g.add(body);
+
+  // Slightly wider smooth ellipsoid head
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.072, 18, 14), porcelainMat);
+  head.scale.set(1.08, 0.92, 0.96);
+  head.position.set(0, 0.212, 0.005);
+  head.castShadow = true;
+  g.add(head);
+
+  // Pointed triangular ears with recessed pink inner triangles
+  for (const s of [-1, 1]) {
+    const earG = new THREE.Group();
+    earG.position.set(s * 0.048, 0.272, 0.0);
+    earG.rotation.z = -s * 0.26;
+    const outerEar = new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.056, 4), s > 0 ? cobaltMat : porcelainMat);
+    outerEar.rotation.y = Math.PI / 4;
+    const innerEar = new THREE.Mesh(new THREE.ConeGeometry(0.015, 0.036, 3), pinkMat);
+    innerEar.position.set(0, -0.004, 0.011);
+    innerEar.rotation.x = 0.18;
+    earG.add(outerEar, innerEar);
+    g.add(earG);
+  }
+
+  // Cobalt forehead accent patch
+  const browPatch = new THREE.Mesh(new THREE.SphereGeometry(0.026, 10, 8), cobaltMat);
+  browPatch.scale.set(1.2, 0.55, 0.5);
+  browPatch.position.set(-0.022, 0.258, 0.052);
+  g.add(browPatch);
+
+  // Happy curved eyes + pink nose + curved whiskers
+  for (const s of [-1, 1]) {
+    const eyeArc = new THREE.Mesh(
+      new THREE.TorusGeometry(0.012, 0.0028, 6, 10, Math.PI),
+      inkMat,
+    );
+    eyeArc.position.set(s * 0.028, 0.216, 0.068);
+    g.add(eyeArc);
+
+    // Three delicate whiskers on each cheek
+    for (let wi = -1; wi <= 1; wi++) {
+      const wCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(s * 0.034, 0.198 + wi * 0.008, 0.062),
+        new THREE.Vector3(s * 0.062, 0.197 + wi * 0.011, 0.058),
+      ]);
+      g.add(new THREE.Mesh(new THREE.TubeGeometry(wCurve, 4, 0.0018, 4, false), inkMat));
+    }
+  }
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.007, 8, 8), pinkMat);
+  nose.scale.set(1.2, 0.85, 0.8);
+  nose.position.set(0, 0.204, 0.072);
+  g.add(nose);
+
+  // Crimson collar + hanging golden bell with brass slot ring
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.011, 8, 18), redCollarMat);
+  collar.rotation.x = Math.PI / 2;
+  collar.position.set(0, 0.156, 0.006);
+  const bell = new THREE.Mesh(new THREE.SphereGeometry(0.017, 12, 10), goldMat);
+  bell.position.set(0, 0.142, 0.068);
+  const bellRing = new THREE.Mesh(new THREE.TorusGeometry(0.017, 0.0025, 6, 12), inkMat);
+  bellRing.rotation.x = Math.PI / 2;
+  bellRing.position.set(0, 0.140, 0.068);
+  g.add(collar, bell, bellRing);
+
+  // Raised bent beckoning right paw (curved arm + plump paw pad)
+  const pawCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0.068, 0.125, 0.015),
+    new THREE.Vector3(0.095, 0.175, 0.032),
+    new THREE.Vector3(0.088, 0.232, 0.048),
+  ]);
+  const raisedArm = new THREE.Mesh(new THREE.TubeGeometry(pawCurve, 10, 0.019, 10, false), porcelainMat);
+  raisedArm.castShadow = true;
+  const raisedPaw = new THREE.Mesh(new THREE.SphereGeometry(0.024, 12, 10), porcelainMat);
+  raisedPaw.scale.set(1.0, 0.9, 1.15);
+  raisedPaw.position.set(0.086, 0.238, 0.056);
+  const pawPad = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 8), pinkMat);
+  pawPad.position.set(0.086, 0.234, 0.076);
+  g.add(raisedArm, raisedPaw, pawPad);
+
+  // Resting left paw holding oval Golden Koban coin plaque
+  const leftPaw = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 8), porcelainMat);
+  leftPaw.scale.set(1.1, 0.85, 1.25);
+  leftPaw.position.set(-0.048, 0.095, 0.068);
+  const koban = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.012, 16), goldMat);
+  koban.rotation.x = Math.PI / 2 - 0.12;
+  koban.scale.set(0.78, 1.0, 1.28);
+  koban.position.set(0.0, 0.078, 0.076);
+  g.add(leftPaw, koban);
+
+  // Seated haunches / feet
+  for (const s of [-1, 1]) {
+    const foot = new THREE.Mesh(new THREE.SphereGeometry(0.025, 10, 8), porcelainMat);
+    foot.scale.set(1.0, 0.65, 1.35);
+    foot.position.set(s * 0.042, 0.018, 0.058);
+    g.add(foot);
+  }
+
+  return g;
+}
+
+/**
+ * Adorable sitting calico alley cat with curved haunches, ears with inner pink recesses,
+ * crimson collar + bell, whiskers, and curled tail.
  */
 function buildCalicoCat(): THREE.Group {
   const g = new THREE.Group();
-  const whiteMat = new THREE.MeshStandardMaterial({ color: '#faf6ee', roughness: 0.72 });
-  const orangeMat = new THREE.MeshStandardMaterial({ color: '#e67e28', roughness: 0.72 });
-  const blackMat = new THREE.MeshStandardMaterial({ color: '#221b26', roughness: 0.7 });
+  const whiteMat = rcMat('fabric', { color: '#faf6ee', roughness: 0.78 });
+  const orangeMat = rcMat('fabric', { color: '#e67e28', roughness: 0.78 });
+  const blackMat = rcMat('fabric', { color: '#221b26', roughness: 0.74 });
+  const pinkMat = rcMat('plastic', { color: '#e67c8a', roughness: 0.45 });
+  const goldMat = rcMat('brass', { color: '#e6b83c', roughness: 0.24, metalness: 0.92 });
 
-  // Seated body
-  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.14, 8, 12), whiteMat);
-  body.position.set(0, 0.17, 0);
+  const body = new THREE.Mesh(getNekoBodyGeo(), whiteMat);
+  body.scale.set(1.42, 1.68, 1.42);
   body.castShadow = true;
+  body.receiveShadow = true;
   g.add(body);
 
-  // Orange & black calico patches
-  const patch1 = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 10), orangeMat);
-  patch1.position.set(0.06, 0.18, -0.02);
-  const patch2 = new THREE.Mesh(new THREE.SphereGeometry(0.072, 10, 10), blackMat);
-  patch2.position.set(-0.06, 0.15, -0.04);
+  const patch1 = new THREE.Mesh(new THREE.SphereGeometry(0.085, 12, 10), orangeMat);
+  patch1.position.set(0.065, 0.17, -0.02);
+  const patch2 = new THREE.Mesh(new THREE.SphereGeometry(0.074, 12, 10), blackMat);
+  patch2.position.set(-0.062, 0.145, -0.04);
   g.add(patch1, patch2);
 
-  // Head + pointy ears
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.105, 14, 12), whiteMat);
-  head.position.set(0, 0.34, 0.03);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.105, 16, 14), whiteMat);
+  head.scale.set(1.05, 0.94, 0.98);
+  head.position.set(0, 0.34, 0.028);
+  head.castShadow = true;
   g.add(head);
 
-  const earL = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.09, 4), blackMat);
-  earL.position.set(-0.062, 0.43, 0.02);
-  earL.rotation.z = 0.25;
-  const earR = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.09, 4), orangeMat);
-  earR.position.set(0.062, 0.43, 0.02);
-  earR.rotation.z = -0.25;
-  g.add(earL, earR);
+  for (const s of [-1, 1]) {
+    const earG = new THREE.Group();
+    earG.position.set(s * 0.062, 0.425, 0.02);
+    earG.rotation.z = -s * 0.26;
+    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.09, 4), s < 0 ? blackMat : orangeMat);
+    ear.rotation.y = Math.PI / 4;
+    const inner = new THREE.Mesh(new THREE.ConeGeometry(0.024, 0.056, 3), pinkMat);
+    inner.position.set(0, -0.008, 0.016);
+    earG.add(ear, inner);
+    g.add(earG);
+  }
 
-  // Cute dark eyes & pink nose
-  const eyeGeo = new THREE.SphereGeometry(0.014, 8, 8);
-  const eyeL = new THREE.Mesh(eyeGeo, blackMat);
-  eyeL.position.set(-0.038, 0.35, 0.125);
-  const eyeR = new THREE.Mesh(eyeGeo, blackMat);
-  eyeR.position.set(0.038, 0.35, 0.125);
-  const nose = new THREE.Mesh(
-    new THREE.SphereGeometry(0.011, 8, 8),
-    new THREE.MeshStandardMaterial({ color: '#e67c8a', roughness: 0.5 }),
+  const collar = new THREE.Mesh(
+    new THREE.TorusGeometry(0.086, 0.014, 8, 16),
+    rcMat('fabric', { color: '#c82b2b' }),
   );
-  nose.position.set(0, 0.325, 0.132);
+  collar.rotation.x = Math.PI / 2;
+  collar.position.set(0, 0.255, 0.015);
+  const bell = new THREE.Mesh(new THREE.SphereGeometry(0.02, 10, 8), goldMat);
+  bell.position.set(0, 0.238, 0.098);
+  g.add(collar, bell);
+
+  const eyeGeo = new THREE.SphereGeometry(0.014, 10, 10);
+  const eyeL = new THREE.Mesh(eyeGeo, blackMat);
+  eyeL.position.set(-0.038, 0.35, 0.122);
+  const eyeR = new THREE.Mesh(eyeGeo, blackMat);
+  eyeR.position.set(0.038, 0.35, 0.122);
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 8), pinkMat);
+  nose.position.set(0, 0.325, 0.13);
   g.add(eyeL, eyeR, nose);
 
-  // Curved upright tail
   const tailCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(0, 0.08, -0.09),
     new THREE.Vector3(0.09, 0.16, -0.17),
     new THREE.Vector3(0.11, 0.3, -0.14),
   ]);
-  const tail = new THREE.Mesh(new THREE.TubeGeometry(tailCurve, 10, 0.02, 8, false), blackMat);
+  const tail = new THREE.Mesh(new THREE.TubeGeometry(tailCurve, 12, 0.02, 8, false), blackMat);
+  tail.castShadow = true;
   g.add(tail);
 
   return g;
 }
 
 /**
- * Stacked yellow/red Japanese beer crate filled with amber glass bottles (reference alley prop!).
+ * Multi-part Japanese beer crate with recessed faces, corner framing posts, hand-grip slots,
+ * shipping label decal, and top crate packed with curved LatheGeometry amber glass bottles.
  */
-function buildBeerCrateStack(colorHex: string, levels: number): THREE.Group {
+function buildBeerCrateStack(colorHex: string, levels: number, maxAniso = 4): THREE.Group {
   const g = new THREE.Group();
-  const crateMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.55 });
-  const bottleMat = new THREE.MeshStandardMaterial({ color: '#8f4a16', roughness: 0.18, metalness: 0.12 });
-  const capMat = new THREE.MeshStandardMaterial({ color: '#e8c254', roughness: 0.3, metalness: 0.6 });
+  const crateMat = rcMat('plastic', { color: colorHex, roughness: 0.46, clearcoat: 0.28 }, 1, maxAniso);
+  const trimMat = rcMat('plastic', { color: colorHex, roughness: 0.36, clearcoat: 0.42 }, 1, maxAniso);
+  const bottleMat = rcMat('glass', {
+    color: '#9c4e14',
+    roughness: 0.1,
+    opacity: 0.84,
+    clearcoat: 1.0,
+    depthWrite: true,
+  }, 1, maxAniso);
+  const labelMat = rcMat('paper', { color: '#f5ebd0', roughness: 0.72 }, 1, maxAniso);
+  const capMat = rcMat('brass', { color: '#e6c04c', roughness: 0.26, metalness: 0.88 }, 1, maxAniso);
+
+  const decalTex = makeSimpleCardTexture(
+    160,
+    72,
+    '#f6eedb',
+    '#242028',
+    [
+      { text: 'ASAHI BREW', color: '#242028', size: 22, y: 26 },
+      { text: '生ビール 20本', color: '#c42d26', size: 18, y: 52 },
+    ],
+    maxAniso,
+  );
+  const decalMat = rcMat('paper', { map: decalTex, color: 0xffffff }, 1, maxAniso);
+
+  const bottleGeo = getLatheBottleGeo();
+  const labelGeo = new THREE.CylinderGeometry(0.0338, 0.0338, 0.068, 12, 1, true);
+  const capGeo = new THREE.CylinderGeometry(0.0155, 0.0165, 0.016, 10);
 
   for (let lv = 0; lv < levels; lv++) {
-    const y0 = lv * 0.34;
-    const crate = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.32, 0.44), crateMat);
-    crate.position.y = y0 + 0.16;
-    crate.castShadow = true;
-    crate.receiveShadow = true;
-    g.add(crate);
+    const y0 = lv * 0.335;
+    const crateG = new THREE.Group();
+    crateG.position.y = y0;
+
+    // Recessed core body
+    const core = new THREE.Mesh(applyMetricWorldUVs(new THREE.BoxGeometry(0.52, 0.29, 0.40), 0.7), crateMat);
+    core.position.y = 0.16;
+    core.castShadow = true;
+    core.receiveShadow = true;
+    crateG.add(core);
+
+    // 4 raised vertical corner framing posts
+    for (const sx of [-0.26, 0.26]) {
+      for (const sz of [-0.20, 0.20]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.32, 0.048), trimMat);
+        post.position.set(sx, 0.16, sz);
+        post.castShadow = true;
+        crateG.add(post);
+      }
+    }
+
+    // Raised top & bottom perimeter lip framing strips
+    for (const ry of [0.025, 0.298]) {
+      const fBar = new THREE.Mesh(new THREE.BoxGeometry(0.568, 0.036, 0.032), trimMat);
+      fBar.position.set(0, ry, 0.208);
+      const bBar = fBar.clone();
+      bBar.position.z = -0.208;
+      const lBar = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.036, 0.448), trimMat);
+      lBar.position.set(-0.268, ry, 0);
+      const rBar = lBar.clone();
+      rBar.position.x = 0.268;
+      crateG.add(fBar, bBar, lBar, rBar);
+    }
+
+    // Molded handle cutout dark recess on left/right sides + front shipping decal
+    const gripMat = rcMat('plastic', { color: '#1b1d26', roughness: 0.7 });
+    for (const sx of [-0.265, 0.265]) {
+      const grip = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.042, 0.13), gripMat);
+      grip.position.set(sx, 0.22, 0);
+      crateG.add(grip);
+    }
+    const label = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.11), decalMat);
+    label.position.set(0, 0.16, 0.205);
+    crateG.add(label);
+
+    g.add(crateG);
 
     if (lv === levels - 1) {
-      // Top crate packed with amber glass bottles
+      // Top crate packed with curved LatheGeometry amber glass bottles + wrap labels + caps
       for (let bx = -2; bx <= 2; bx++) {
         for (let bz = -1; bz <= 1; bz++) {
-          const b = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.032, 0.24, 8), bottleMat);
-          b.position.set(bx * 0.095, y0 + 0.36, bz * 0.11);
-          const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.02, 8), capMat);
-          cap.position.set(bx * 0.095, y0 + 0.485, bz * 0.11);
-          g.add(b, cap);
+          const px = bx * 0.095;
+          const pz = bz * 0.11;
+          const b = new THREE.Mesh(bottleGeo, bottleMat);
+          b.position.set(px, y0 + 0.20, pz);
+          b.castShadow = true;
+          const lbl = new THREE.Mesh(labelGeo, labelMat);
+          lbl.position.set(px, y0 + 0.28, pz);
+          const cap = new THREE.Mesh(capGeo, capMat);
+          cap.position.set(px, y0 + 0.456, pz);
+          g.add(b, lbl, cap);
         }
       }
     }
@@ -505,85 +762,310 @@ function buildBeerCrateStack(colorHex: string, levels: number): THREE.Group {
 }
 
 /**
- * Wall-mounted Japanese AC condenser unit with circular fan grille & L-brackets.
+ * Detailed stacked cardboard shipping boxes with recessed panels, folded seam flaps,
+ * packing tape strips, beveled corner trim, and printed barcode shipping labels.
  */
-function buildACUnit(): THREE.Group {
+function buildCardboardBoxStack(maxAniso = 4): THREE.Group {
   const g = new THREE.Group();
-  const bodyMat = rcMat('paintMetal', { color: '#cfd6e2', roughness: 0.44, metalness: 0.28 });
-  const darkMat = rcMat('metal', { color: '#262d3d', roughness: 0.42, metalness: 0.78 });
-  const box = new THREE.Mesh(applyMetricWorldUVs(new THREE.BoxGeometry(0.92, 0.58, 0.36), 0.9), bodyMat);
-  box.castShadow = true;
-  box.receiveShadow = true;
-  const fan = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.04, 16), darkMat);
-  fan.rotation.x = Math.PI / 2;
-  fan.position.set(-0.16, 0, 0.175);
-  for (const bx of [-0.32, 0.32]) {
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 0.38), darkMat);
-    arm.position.set(bx, -0.31, 0);
-    const strut = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.36, 0.04), darkMat);
-    strut.position.set(bx, -0.45, -0.15);
-    g.add(arm, strut);
-  }
-  g.add(box, fan);
+  const cardMat = rcMat('paper', { color: '#b88c5c', roughness: 0.88 }, 1, maxAniso);
+  const darkSeamMat = rcMat('paper', { color: '#7a5938', roughness: 0.92 }, 1, maxAniso);
+  const tapeMat = rcMat('plastic', { color: '#d8b77e', roughness: 0.24, clearcoat: 0.55 }, 1, maxAniso);
+  const shipTex = makeSimpleCardTexture(
+    144,
+    96,
+    '#f8f5ee',
+    '#2a262c',
+    [
+      { text: 'TOKYO EXPRESS', color: '#1b1a20', size: 15, y: 26 },
+      { text: '|||||||||||||', color: '#1b1a20', size: 22, y: 54 },
+      { text: 'FRAGILE  2-8', color: '#c43228', size: 14, y: 80 },
+    ],
+    maxAniso,
+  );
+  const shipMat = rcMat('paper', { map: shipTex, color: 0xffffff }, 1, maxAniso);
+
+  const makeBox = (w: number, h: number, d: number) => {
+    const bg = new THREE.Group();
+    const core = new THREE.Mesh(applyMetricWorldUVs(new THREE.BoxGeometry(w, h, d), 0.8), cardMat);
+    core.position.y = h / 2;
+    core.castShadow = true;
+    core.receiveShadow = true;
+    bg.add(core);
+    // Top seam gap + packing tape strip
+    const seam = new THREE.Mesh(new THREE.BoxGeometry(w * 0.98, 0.008, 0.012), darkSeamMat);
+    seam.position.set(0, h + 0.002, 0);
+    const tape = new THREE.Mesh(new THREE.BoxGeometry(w * 1.01, 0.012, 0.058), tapeMat);
+    tape.position.set(0, h + 0.004, 0);
+    const tapeDropL = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.07, 0.058), tapeMat);
+    tapeDropL.position.set(-w / 2 - 0.002, h - 0.032, 0);
+    const tapeDropR = tapeDropL.clone();
+    tapeDropR.position.x = w / 2 + 0.002;
+    const lbl = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.12), shipMat);
+    lbl.position.set(w * 0.18, h * 0.62, d / 2 + 0.003);
+    bg.add(seam, tape, tapeDropL, tapeDropR, lbl);
+    return bg;
+  };
+
+  const b1 = makeBox(0.52, 0.36, 0.42);
+  const b2 = makeBox(0.42, 0.28, 0.34);
+  b2.position.set(-0.03, 0.36, 0.02);
+  b2.rotation.y = 0.16;
+  g.add(b1, b2);
   return g;
 }
 
 /**
- * Glowing blue Japanese drink vending machine (reference alley left wall!).
+ * High-detail wall-mounted Japanese AC condenser unit:
+ * Molded beveled housing, recessed circular fan cavity + 4-blade rotor inside,
+ * 7 individual tilted horizontal grille louvers, heavy L-brackets with bolts,
+ * and insulated twin copper refrigerant pipe conduits curving into the wall.
+ */
+function buildACUnit(maxAniso = 4): THREE.Group {
+  const g = new THREE.Group();
+  const bodyMat = rcMat('paintMetal', { color: '#ced6e2', roughness: 0.42, metalness: 0.24 }, 1, maxAniso);
+  const trimMat = rcMat('paintMetal', { color: '#aeb8c8', roughness: 0.38, metalness: 0.32 }, 1, maxAniso);
+  const darkMat = rcMat('metal', { color: '#242b3a', roughness: 0.44, metalness: 0.78 }, 1, maxAniso);
+  const copperMat = rcMat('brass', { color: '#b56c44', roughness: 0.34, metalness: 0.86 }, 1, maxAniso);
+  const wrapMat = rcMat('fabric', { color: '#d8d4c8', roughness: 0.78 }, 1, maxAniso);
+
+  // Main painted sheet-metal chassis + top beveled cap lip
+  const box = new THREE.Mesh(applyMetricWorldUVs(new THREE.BoxGeometry(0.92, 0.56, 0.35), 0.9), bodyMat);
+  box.castShadow = true;
+  box.receiveShadow = true;
+  const topCap = new THREE.Mesh(applyMetricWorldUVs(new THREE.BoxGeometry(0.95, 0.036, 0.38), 0.9), trimMat);
+  topCap.position.set(0, 0.295, 0);
+  topCap.castShadow = true;
+  g.add(box, topCap);
+
+  // Recessed circular fan shroud cavity + visible 4-blade tilted rotor inside
+  const fanShroudRing = new THREE.Mesh(new THREE.TorusGeometry(0.215, 0.018, 10, 24), trimMat);
+  fanShroudRing.position.set(-0.16, 0, 0.178);
+  const fanCavity = new THREE.Mesh(new THREE.CylinderGeometry(0.205, 0.205, 0.03, 20), darkMat);
+  fanCavity.rotation.x = Math.PI / 2;
+  fanCavity.position.set(-0.16, 0, 0.164);
+  const fanHub = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.052, 0.04, 14), trimMat);
+  fanHub.rotation.x = Math.PI / 2;
+  fanHub.position.set(-0.16, 0, 0.175);
+  g.add(fanShroudRing, fanCavity, fanHub);
+
+  // 4 tilted fan blades inside shroud
+  for (let bi = 0; bi < 4; bi++) {
+    const a = (bi / 4) * Math.PI * 2 + 0.35;
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.055, 0.012), darkMat);
+    blade.position.set(-0.16 + Math.cos(a) * 0.095, Math.sin(a) * 0.095, 0.172);
+    blade.rotation.z = a;
+    blade.rotation.y = 0.28;
+    g.add(blade);
+  }
+
+  // 7 individual tilted horizontal front grille louvers across the fan face
+  for (let li = -3; li <= 3; li++) {
+    const louver = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.012, 0.022), trimMat);
+    louver.position.set(-0.16, li * 0.058, 0.188);
+    louver.rotation.x = 0.28;
+    g.add(louver);
+  }
+
+  // Right-side service panel + nameplate
+  const servicePanel = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.42, 0.016), trimMat);
+  servicePanel.position.set(0.27, 0.0, 0.176);
+  const badge = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.045, 0.008), darkMat);
+  badge.position.set(0.27, 0.14, 0.186);
+  g.add(servicePanel, badge);
+
+  // Heavy galvanized wall L-brackets + mounting bolts
+  for (const bx of [-0.32, 0.32]) {
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.042, 0.39), darkMat);
+    arm.position.set(bx, -0.305, 0);
+    const strut = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.38, 0.042), darkMat);
+    strut.position.set(bx, -0.45, -0.16);
+    const diag = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.32, 0.024), darkMat);
+    diag.position.set(bx, -0.42, -0.02);
+    diag.rotation.x = -0.78;
+    const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.026, 6), trimMat);
+    bolt.position.set(bx, -0.285, 0.10);
+    g.add(arm, strut, diag, bolt);
+  }
+
+  // Insulated copper refrigerant conduit curving into the wall
+  const conduitCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0.46, -0.14, 0.02),
+    new THREE.Vector3(0.56, -0.18, 0.02),
+    new THREE.Vector3(0.58, -0.26, -0.14),
+    new THREE.Vector3(0.58, -0.28, -0.24),
+  ]);
+  const conduit = new THREE.Mesh(new THREE.TubeGeometry(conduitCurve, 10, 0.026, 8, false), wrapMat);
+  const copperStub = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.08, 8), copperMat);
+  copperStub.rotation.z = Math.PI / 2;
+  copperStub.position.set(0.49, -0.07, 0.02);
+  g.add(conduit, copperStub);
+
+  return g;
+}
+
+/**
+ * High-detail Japanese drink vending machine:
+ * Recessed dark-lit interior glass cavity behind real translucent reflective glass,
+ * 3 illuminated shelf racks stocked with 3D LatheGeometry cans & bottles,
+ * thick beveled bezel, backlit top marquee, 3x4 keypad, coin slot, LED display,
+ * hinged pickup flap, and rear coiled power cord.
  */
 function buildBlueVendingMachine(maxAniso: number): THREE.Group {
   const g = new THREE.Group();
   const bodyMat = rcMat('paintMetal', {
-    color: '#1b6fc8',
+    color: '#1b6bc2',
     roughness: 0.28,
     metalness: 0.26,
-    clearcoat: 0.75,
+    clearcoat: 0.72,
   }, 1, maxAniso);
-  const body = new THREE.Mesh(applyMetricWorldUVs(new THREE.BoxGeometry(1.02, 1.88, 0.68), 1.2), bodyMat);
-  body.position.y = 0.94;
-  body.castShadow = true;
-  body.receiveShadow = true;
-  g.add(body);
+  const bezelMat = rcMat('steel', { color: '#cad4e2', roughness: 0.26, metalness: 0.88 }, 1, maxAniso);
+  const darkCavityMat = rcMat('paintMetal', { color: '#1b2638', roughness: 0.55 }, 1, maxAniso);
+  const darkMetalMat = rcMat('metal', { color: '#161c28', roughness: 0.42, metalness: 0.72 }, 1, maxAniso);
 
-  // Backlit drink display window
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 256;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#dbf3ff';
-  ctx.fillRect(0, 0, 256, 256);
-  const cols = ['#e64234', '#32b86a', '#f2b830', '#3896e8', '#e86892'];
-  for (let row = 0; row < 3; row++) {
-    ctx.fillStyle = '#b4cee0';
-    ctx.fillRect(10, 70 + row * 80, 236, 8);
-    for (let col = 0; col < 6; col++) {
-      ctx.fillStyle = cols[(row * 3 + col) % cols.length];
-      ctx.fillRect(20 + col * 36, 24 + row * 80, 24, 44);
-    }
-  }
-  const winTex = new THREE.CanvasTexture(c);
-  winTex.colorSpace = THREE.SRGBColorSpace;
-  winTex.anisotropy = maxAniso;
+  // Outer shell built around a real recessed display cavity (back + sides + bottom + top header)
+  const backSlab = new THREE.Mesh(applyMetricWorldUVs(new THREE.BoxGeometry(1.04, 1.90, 0.44), 1.2), bodyMat);
+  backSlab.position.set(0, 0.95, -0.12);
+  backSlab.castShadow = true;
+  backSlab.receiveShadow = true;
+  const lowerFront = new THREE.Mesh(applyMetricWorldUVs(new THREE.BoxGeometry(1.04, 0.78, 0.26), 1.2), bodyMat);
+  lowerFront.position.set(0, 0.39, 0.22);
+  lowerFront.castShadow = true;
+  const leftPillar = new THREE.Mesh(new THREE.BoxGeometry(0.11, 1.12, 0.26), bodyMat);
+  leftPillar.position.set(-0.465, 1.34, 0.22);
+  const rightPillar = new THREE.Mesh(new THREE.BoxGeometry(0.11, 1.12, 0.26), bodyMat);
+  rightPillar.position.set(0.465, 1.34, 0.22);
+  const topCap = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.22, 0.26), bodyMat);
+  topCap.position.set(0, 1.79, 0.22);
+  g.add(backSlab, lowerFront, leftPillar, rightPillar, topCap);
 
-  const win = new THREE.Mesh(
+  // Recessed lit interior backdrop inside the glass bay
+  const cavityBack = new THREE.Mesh(
     new THREE.PlaneGeometry(0.84, 0.92),
     new THREE.MeshStandardMaterial({
-      map: winTex,
-      emissiveMap: winTex,
-      emissive: '#8cd8f5',
-      emissiveIntensity: 0.72,
-      roughness: 0.16,
+      color: '#cfe8f8',
+      emissive: '#7cc4e8',
+      emissiveIntensity: 0.42,
+      roughness: 0.4,
     }),
   );
-  win.position.set(0, 1.26, 0.346);
-  g.add(win);
+  cavityBack.position.set(0, 1.24, 0.11);
+  g.add(cavityBack);
 
-  const slot = new THREE.Mesh(
-    new THREE.BoxGeometry(0.74, 0.26, 0.08),
-    rcMat('metal', { color: '#141a26', roughness: 0.45, metalness: 0.6 }),
+  // 3 Illuminated interior shelves stocked with 3D LatheGeometry cans & bottles!
+  const canGeo = getLatheCanGeo();
+  const bottleGeo = getLatheBottleGeo();
+  const drinkColors = ['#d83c32', '#2ea860', '#e8b02e', '#3282db', '#e25c88', '#e67e28'];
+  const shelfMat = rcMat('steel', { color: '#dde5f0', roughness: 0.3 }, 1, maxAniso);
+  const capMat = rcMat('plastic', { color: '#ffffff', roughness: 0.3 });
+
+  for (let row = 0; row < 3; row++) {
+    const sy = 0.88 + row * 0.28;
+    const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.018, 0.18), shelfMat);
+    shelf.position.set(0, sy, 0.20);
+    g.add(shelf);
+    // Small red price button bar along shelf edge
+    const btnStrip = new THREE.Mesh(new THREE.BoxGeometry(0.80, 0.022, 0.018), darkMetalMat);
+    btnStrip.position.set(0, sy - 0.018, 0.29);
+    g.add(btnStrip);
+
+    for (let col = 0; col < 6; col++) {
+      const dx = -0.33 + col * 0.132;
+      const colHex = drinkColors[(row * 5 + col) % drinkColors.length];
+      if (row === 2) {
+        // Top row: curved Lathe bottles
+        const bMat = rcMat('plastic', { color: colHex, roughness: 0.18, clearcoat: 0.85 });
+        const b = new THREE.Mesh(bottleGeo, bMat);
+        b.scale.set(0.82, 0.82, 0.82);
+        b.position.set(dx, sy + 0.01, 0.20);
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.016, 8), capMat);
+        cap.position.set(dx, sy + 0.22, 0.20);
+        g.add(b, cap);
+      } else {
+        // Lower two rows: curved Lathe aluminum cans
+        const cMat = rcMat('paintMetal', { color: colHex, roughness: 0.26, metalness: 0.55 });
+        const can = new THREE.Mesh(canGeo, cMat);
+        can.position.set(dx, sy + 0.01, 0.21);
+        g.add(can);
+      }
+    }
+  }
+
+  // Translucent reflective display glass + thick beveled aluminum frame bezel
+  const glassPane = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.84, 0.92),
+    rcMat('glass', { color: '#d8f0ff', opacity: 0.26 }),
   );
-  slot.position.set(0, 0.32, 0.33);
-  g.add(slot);
+  glassPane.position.set(0, 1.24, 0.345);
+  g.add(glassPane);
+
+  const topB = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.032, 0.036), bezelMat);
+  topB.position.set(0, 1.70, 0.345);
+  const botB = topB.clone();
+  botB.position.y = 0.78;
+  const leftB = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.95, 0.036), bezelMat);
+  leftB.position.set(-0.425, 1.24, 0.345);
+  const rightB = leftB.clone();
+  rightB.position.x = 0.425;
+  g.add(topB, botB, leftB, rightB);
+
+  // Backlit top marquee header
+  const headerTex = makeSimpleCardTexture(
+    256,
+    64,
+    '#e8f6ff',
+    '#1b6bc2',
+    [{ text: 'COLD DRINKS 自販機', color: '#144c92', size: 22, y: 34 }],
+    maxAniso,
+  );
+  const header = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.82, 0.14),
+    new THREE.MeshStandardMaterial({
+      map: headerTex,
+      emissiveMap: headerTex,
+      emissive: '#a8dcff',
+      emissiveIntensity: 0.38,
+      roughness: 0.2,
+    }),
+  );
+  header.position.set(0, 1.80, 0.354);
+  g.add(header);
+
+  // Lower-right keypad (3x4 buttons), coin slot, LED readout & recessed bottom pickup flap
+  const panelBox = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.34, 0.03), darkCavityMat);
+  panelBox.position.set(0.32, 0.56, 0.352);
+  g.add(panelBox);
+  for (let kr = 0; kr < 4; kr++) {
+    for (let kc = 0; kc < 3; kc++) {
+      const btn = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.032, 0.016), bezelMat);
+      btn.position.set(0.25 + kc * 0.052, 0.62 - kr * 0.048, 0.368);
+      g.add(btn);
+    }
+  }
+  const ledStrip = new THREE.Mesh(
+    new THREE.BoxGeometry(0.14, 0.038, 0.01),
+    new THREE.MeshStandardMaterial({ color: '#ff4632', emissive: '#ff3824', emissiveIntensity: 0.72 }),
+  );
+  ledStrip.position.set(0.32, 0.69, 0.368);
+  const coinSlot = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.068, 0.022), bezelMat);
+  coinSlot.position.set(0.32, 0.43, 0.365);
+  g.add(ledStrip, coinSlot);
+
+  // Hinged bottom pickup flap + push bar
+  const pickupRecess = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.24, 0.08), darkMetalMat);
+  pickupRecess.position.set(-0.12, 0.26, 0.325);
+  const pickupFlap = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.16, 0.024), bezelMat);
+  pickupFlap.position.set(-0.12, 0.28, 0.362);
+  pickupFlap.rotation.x = 0.12;
+  g.add(pickupRecess, pickupFlap);
+
+  // Rear coiled power cord
+  const cordCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.35, 0.25, -0.34),
+    new THREE.Vector3(-0.46, 0.18, -0.40),
+    new THREE.Vector3(-0.42, 0.05, -0.44),
+  ]);
+  const cord = new THREE.Mesh(new THREE.TubeGeometry(cordCurve, 10, 0.012, 6, false), darkMetalMat);
+  g.add(cord);
 
   return g;
 }
@@ -849,23 +1331,28 @@ function buildTokyoAlleyAndStreet(maxAniso: number): THREE.Group {
     root.add(pipe);
   }
 
-  // Wall-mounted AC condenser units (back wall + right wall, exact reference silhouette!)
-  const ac1 = tagEditable(buildACUnit(), 'prop:ac_left', 'AC Unit (Back Left)', 'prop', 'paintMetal');
+  // Wall-mounted AC condenser units (back wall + right wall)
+  const ac1 = tagEditable(buildACUnit(maxAniso), 'prop:ac_left', 'AC Unit (Back Left)', 'prop', 'paintMetal');
   ac1.position.set(-0.85, 4.2, -3.72);
-  const ac2 = tagEditable(buildACUnit(), 'prop:ac_right', 'AC Unit (Back Right)', 'prop', 'paintMetal');
+  const ac2 = tagEditable(buildACUnit(maxAniso), 'prop:ac_right', 'AC Unit (Back Right)', 'prop', 'paintMetal');
   ac2.position.set(1.25, 3.85, -3.72);
-  const ac3 = tagEditable(buildACUnit(), 'prop:ac_side', 'AC Unit (Side Wall)', 'prop', 'paintMetal');
+  const ac3 = tagEditable(buildACUnit(maxAniso), 'prop:ac_side', 'AC Unit (Side Wall)', 'prop', 'paintMetal');
   ac3.rotation.y = -Math.PI / 2;
   ac3.position.set(2.02, 2.85, -0.4);
   root.add(ac1, ac2, ac3);
 
-  // Upper barred security window on back wall
+  // Upper barred security window on back wall with perimeter frame + mullions
   const barWin = new THREE.Mesh(
     new THREE.BoxGeometry(1.1, 0.9, 0.12),
     rcMat('glass', { color: '#1b2238', roughness: 0.18 }),
   );
   barWin.position.set(0, 5.5, -3.86);
-  root.add(barWin);
+  const barWinFrame = new THREE.Mesh(
+    new THREE.BoxGeometry(1.2, 0.98, 0.08),
+    rcMat('metal', { color: '#2b3248', roughness: 0.38 }, 1, maxAniso),
+  );
+  barWinFrame.position.set(0, 5.5, -3.91);
+  root.add(barWinFrame, barWin);
   for (let bx = -0.4; bx <= 0.4; bx += 0.2) {
     const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.92, 6), pipeMat);
     bar.position.set(bx, 5.5, -3.79);
@@ -883,45 +1370,63 @@ function buildTokyoAlleyAndStreet(maxAniso: number): THREE.Group {
     root.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 16, 0.016, 6, false), cableMat));
   }
 
-  // 3. HERO FOCAL POINT: The Glowing Secret Exchange Window (z = -3.85)
+  // 3. HERO FOCAL POINT: The Secret Exchange Window (z = -3.85) with calibrated warm glow (zero blown-out orange ball)
   const winGroup = tagEditable(new THREE.Group(), 'arch:exchange_window', 'Secret Exchange Window', 'architecture', 'wood');
   winGroup.position.set(0, 1.48, -3.86);
 
-  // Outer recessed dark aluminum frame + top lintel trim
+  // Outer recessed dark aluminum frame + top lintel trim + overhead frosted bulb lamp
   const frameMat = rcMat('metal', { color: '#2b3248', roughness: 0.34, metalness: 0.78 }, 1, maxAniso);
   const frameBox = new THREE.Mesh(applyMetricWorldUVs(new THREE.BoxGeometry(1.68, 1.24, 0.16), 1.0), frameMat);
   const lintelTrim = new THREE.Mesh(applyMetricWorldUVs(new THREE.BoxGeometry(1.86, 0.10, 0.24), 1.0), frameMat);
   lintelTrim.position.set(0, 0.65, 0.04);
   winGroup.add(frameBox, lintelTrim);
 
-  // Warm golden-amber interior panel (rich warm glow without solid-white clipping)
+  // Practical overhead frosted-glass alley lamp with metal shade & visible warm bulb
+  const lampBracket = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.34, 8), frameMat);
+  lampBracket.rotation.x = Math.PI / 2;
+  lampBracket.position.set(0, 0.86, 0.18);
+  const lampShade = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.11, 14, 1, true), frameMat);
+  lampShade.position.set(0, 0.82, 0.33);
+  const lampBulb = new THREE.Mesh(
+    new THREE.SphereGeometry(0.055, 12, 10),
+    new THREE.MeshStandardMaterial({
+      color: '#ffefc4',
+      emissive: '#f5b858',
+      emissiveIntensity: 0.75,
+      roughness: 0.28,
+    }),
+  );
+  lampBulb.position.set(0, 0.76, 0.33);
+  winGroup.add(lampBracket, lampShade, lampBulb);
+
+  // Warm golden-amber interior panel (calibrated below bloom clipping threshold)
   const interiorGlow = new THREE.Mesh(
     new THREE.PlaneGeometry(1.48, 0.96),
     new THREE.MeshStandardMaterial({
-      color: '#ffd98a',
-      emissive: '#f29e38',
-      emissiveIntensity: 0.72,
-      roughness: 0.35,
+      color: '#f7d288',
+      emissive: '#d88b32',
+      emissiveIntensity: 0.52,
+      roughness: 0.42,
     }),
   );
   interiorGlow.position.set(0, -0.06, 0.085);
   winGroup.add(interiorGlow);
 
-  // Volumetric soft golden halo radiating out from the exchange window
+  // Subtle restrained warm window spill (no harsh glowing orange ball!)
   const windowHalo = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.6, 3.2),
+    new THREE.PlaneGeometry(2.6, 2.2),
     new THREE.MeshBasicMaterial({
       map: glowAmberTex,
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      opacity: 0.42,
+      opacity: 0.12,
     }),
   );
-  windowHalo.position.set(0, 0.02, 0.22);
+  windowHalo.position.set(0, 0.0, 0.18);
   winGroup.add(windowHalo);
 
-  // Half-raised corrugated brushed-steel roll-up shutter + translucent reflective window glass pane + mullions
+  // Half-raised corrugated brushed-steel roll-up shutter + pull handle + glass pane + mullions
   const shutter = new THREE.Mesh(
     applyMetricWorldUVs(new THREE.BoxGeometry(1.56, 0.38, 0.1), 0.9),
     rcMat('steel', { color: '#64728c' }, 1, maxAniso),
@@ -934,8 +1439,11 @@ function buildTokyoAlleyAndStreet(maxAniso: number): THREE.Group {
     slat.position.set(0, 0.26 + si * 0.09, 0.1);
     winGroup.add(slat);
   }
+  const shutterHandle = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.024, 0.045), slatMat);
+  shutterHandle.position.set(0, 0.23, 0.165);
+  winGroup.add(shutterHandle);
 
-  // Real translucent reflective glass pane with subtle center mullion (NEVER an opaque rectangle)
+  // Real translucent reflective glass pane with mullions
   const windowGlass = new THREE.Mesh(
     new THREE.PlaneGeometry(1.48, 0.72),
     rcMat('glass', { color: '#d4ecff', opacity: 0.26 }),
@@ -948,15 +1456,20 @@ function buildTokyoAlleyAndStreet(maxAniso: number): THREE.Group {
   mullion.position.set(-0.22, -0.14, 0.11);
   winGroup.add(windowGlass, mullion);
 
-  // Warm wooden transaction ledge (PBR anisotropic wood grain)
+  // Warm wooden transaction ledge with beveled front trim (PBR anisotropic wood grain)
   const woodSill = new THREE.Mesh(
     applyMetricWorldUVs(new THREE.BoxGeometry(1.76, 0.11, 0.38), 0.8),
     rcMat('wood', { color: '#b87638' }, 1, maxAniso),
   );
   woodSill.position.set(0, -0.58, 0.18);
-  winGroup.add(woodSill);
+  const sillTrim = new THREE.Mesh(
+    applyMetricWorldUVs(new THREE.BoxGeometry(1.78, 0.032, 0.04), 0.8),
+    rcMat('wood', { color: '#8f5828' }, 1, maxAniso),
+  );
+  sillTrim.position.set(0, -0.55, 0.37);
+  winGroup.add(woodSill, sillTrim);
 
-  // Crisp red hanging OPEN sign inside window (toneMapped: false so it never washes out)
+  // Crisp red hanging OPEN sign inside window
   const openTex = makeSimpleCardTexture(
     192,
     96,
@@ -974,20 +1487,6 @@ function buildTokyoAlleyAndStreet(maxAniso: number): THREE.Group {
   );
   openSign.position.set(0.36, 0.06, 0.115);
   winGroup.add(openSign);
-
-  // Glazed porcelain Maneki-neko lucky cat figurine on right sill corner
-  const neko = new THREE.Mesh(
-    new THREE.CapsuleGeometry(0.068, 0.11, 6, 10),
-    rcMat('ceramic', { color: '#fffcf5' }, 1, maxAniso),
-  );
-  neko.position.set(0.58, -0.42, 0.22);
-  const nekoCollar = new THREE.Mesh(
-    new THREE.TorusGeometry(0.068, 0.014, 6, 12),
-    rcMat('fabric', { color: '#d8322c' }, 1, maxAniso),
-  );
-  nekoCollar.rotation.x = Math.PI / 2;
-  nekoCollar.position.set(0.58, -0.42, 0.22);
-  winGroup.add(neko, nekoCollar);
 
   // Right-side Enamel Address Plaque ("2-8"), Framed Paper LICENSE certificate, Painted Metal Red Mailbox
   const addrTex = makeSimpleCardTexture(
@@ -1025,24 +1524,38 @@ function buildTokyoAlleyAndStreet(maxAniso: number): THREE.Group {
     rcMat('paintMetal', { color: '#c8342a' }, 1, maxAniso),
   );
   mailbox.position.set(1.25, -0.56, 0.12);
-  winGroup.add(addrPlate, licFrame, mailbox);
+  const mailboxSlot = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.024, 0.02), frameMat);
+  mailboxSlot.position.set(1.25, -0.49, 0.205);
+  winGroup.add(addrPlate, licFrame, mailbox, mailboxSlot);
 
   root.add(winGroup);
 
-  // 4. Alley Ground Props (Blue Vending Machine, Beer Crates, Bicycle, Plant, Calico Cat, Wooden Table)
+  // High-detail porcelain Maneki-Neko Lucky Cat as its own individually selectable/editable prop on the window sill!
+  const manekiNeko = tagEditable(
+    buildManekiNeko(maxAniso),
+    'prop:maneki_neko',
+    'Maneki-Neko Lucky Cat',
+    'prop',
+    'ceramic',
+  );
+  manekiNeko.position.set(0.58, 0.955, -3.64);
+  manekiNeko.rotation.y = -0.18;
+  root.add(manekiNeko);
+
+  // 4. Alley Ground Props (Blue Vending Machine, Beer Crates, Shipping Boxes, Bicycle, Plant, Calico Cat)
   const vending = tagEditable(buildBlueVendingMachine(maxAniso), 'prop:vending_machine', 'Blue Vending Machine', 'prop', 'paintMetal');
   vending.rotation.y = Math.PI / 2;
   vending.position.set(-1.82, 0, 1.55);
   root.add(vending);
 
-  const crateStack1 = tagEditable(buildBeerCrateStack('#e8c238', 3), 'prop:beer_crates_yellow', 'Yellow Beer Crates', 'prop', 'plastic');
+  const crateStack1 = tagEditable(buildBeerCrateStack('#e8c238', 3, maxAniso), 'prop:beer_crates_yellow', 'Yellow Beer Crates', 'prop', 'plastic');
   crateStack1.position.set(1.62, 0, 0.7);
-  const crateStack2 = tagEditable(buildBeerCrateStack('#d6382e', 2), 'prop:beer_crates_red', 'Red Beer Crates', 'prop', 'plastic');
+  const crateStack2 = tagEditable(buildBeerCrateStack('#d6382e', 2, maxAniso), 'prop:beer_crates_red', 'Red Beer Crates', 'prop', 'plastic');
   crateStack2.position.set(1.62, 0, 1.45);
-  const crateTable = tagEditable(buildBeerCrateStack('#d89c46', 2), 'prop:crate_table', 'Alley Crate Table', 'prop', 'wood');
-  crateTable.scale.set(1.15, 0.95, 0.9);
-  crateTable.position.set(-1.58, 0, -1.65);
-  root.add(crateStack1, crateStack2, crateTable);
+  const shippingBoxes = tagEditable(buildCardboardBoxStack(maxAniso), 'prop:shipping_boxes', 'Taped Shipping Boxes', 'prop', 'paper');
+  shippingBoxes.position.set(-1.58, 0, -1.65);
+  shippingBoxes.rotation.y = 0.22;
+  root.add(crateStack1, crateStack2, shippingBoxes);
 
   const bike = tagEditable(buildAlleyBicycle(), 'prop:alley_bicycle', 'Alley Bicycle', 'prop', 'paintMetal');
   bike.rotation.y = Math.PI / 2 - 0.14;

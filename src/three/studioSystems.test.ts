@@ -22,7 +22,24 @@ import {
   mergeSceneOverride,
   parsePartEditFallback,
   syncCharacterPosInStageCode,
+  updateSceneLighting,
+  updateShotCameraOverride,
 } from '../utils/sceneEdits';
+import {
+  RICKS_CLIPS_PRESET_LIST,
+  createLightingConfig,
+  evaluateLightingMeter,
+  sunSphericalToCartesian,
+} from './lightingPresets';
+import {
+  canRedo,
+  canUndo,
+  createHistory,
+  pushHistory,
+  redoHistory,
+  undoHistory,
+} from '../utils/historyStack';
+import { DEFAULT_STUDIO_SETTINGS } from '../utils/studioSettings';
 import type { ParsedPerson, ParsedTake } from '../types/studio';
 
 test('walkPhysics: side and front walk legs NEVER shrink/scale bone length and bend knees naturally', () => {
@@ -230,4 +247,95 @@ test('sceneEdits: targeted overrides preserve untouched objects and sync coordin
   const code = `const people = [{ who: 'host', p: [0.5, 0, -1.2], act: 'talk' }];`;
   const synced = syncCharacterPosInStageCode(code, 'host', [2.25, 0, 1.5]);
   assert.ok(synced.includes('p: [2.25, 0, 1.5]'));
+
+  // Lighting & shot overrides survive object edits
+  const sunset = createLightingConfig('golden_sunset');
+  let withLight = updateSceneLighting(edits, sunset);
+  withLight = updateShotCameraOverride(withLight, 'alley_intro', {
+    transition: 'dolly',
+    smoothness: 0.7,
+    fov: 38,
+    dof: 12,
+  });
+  const afterObjPatch = mergeSceneOverride(withLight, 'prop:booth', {
+    roughness: 0.25,
+  });
+  assert.equal(afterObjPatch.lighting?.presetId, 'golden_sunset');
+  assert.equal(afterObjPatch.shotOverrides?.alley_intro?.transition, 'dolly');
 });
+
+test('lightingPresets: all 5 Rick’s Clips presets avoid bloom hotspots & crushed blacks', () => {
+  assert.equal(RICKS_CLIPS_PRESET_LIST.length, 5);
+  for (const preset of RICKS_CLIPS_PRESET_LIST) {
+    assert.ok(
+      preset.config.bloomThreshold >= 0.96,
+      `${preset.id} bloomThreshold must be >= 0.96`,
+    );
+    assert.ok(
+      preset.config.bloomStrength <= 0.45,
+      `${preset.id} bloomStrength must be <= 0.45`,
+    );
+    assert.ok(
+      preset.config.blackLift >= 0.05,
+      `${preset.id} blackLift must be >= 0.05 to avoid crushed blacks`,
+    );
+  }
+
+  // Spherical sun coordinate mapping
+  const noonPos = sunSphericalToCartesian(0, 60, 20);
+  assert.ok(noonPos[1] > 17, `Expected high sun Y at 60° elevation, got ${noonPos[1]}`);
+
+  // Lighting meter flags blown-out bloom (> 6.5% halo90) and crushed blacks
+  const blown = new Uint8Array(16 * 4);
+  for (let i = 0; i < 16; i++) {
+    blown[i * 4] = 250;
+    blown[i * 4 + 1] = 248;
+    blown[i * 4 + 2] = 245;
+    blown[i * 4 + 3] = 255;
+  }
+  const blownReading = evaluateLightingMeter(blown, 4, 4);
+  assert.equal(blownReading.haloStatus, 'warn');
+
+  const crushed = new Uint8Array(16 * 4);
+  for (let i = 0; i < 16; i++) {
+    crushed[i * 4] = 2;
+    crushed[i * 4 + 1] = 2;
+    crushed[i * 4 + 2] = 2;
+    crushed[i * 4 + 3] = 255;
+  }
+  const crushedReading = evaluateLightingMeter(crushed, 4, 4);
+  assert.equal(crushedReading.blackStatus, 'warn');
+});
+
+test('historyStack: immutable 50-step Undo/Redo cap and branch clearing', () => {
+  let h = createHistory(0, 50);
+  assert.equal(canUndo(h), false);
+  assert.equal(canRedo(h), false);
+
+  for (let i = 1; i <= 60; i++) {
+    h = pushHistory(h, i);
+  }
+  assert.equal(h.present, 60);
+  assert.equal(h.past.length, 50, 'History must cap at 50 entries');
+
+  h = undoHistory(h);
+  assert.equal(h.present, 59);
+  assert.equal(canRedo(h), true);
+
+  h = redoHistory(h);
+  assert.equal(h.present, 60);
+  assert.equal(canRedo(h), false);
+
+  h = undoHistory(h);
+  h = pushHistory(h, 999);
+  assert.equal(h.present, 999);
+  assert.equal(canRedo(h), false, 'Pushing new edit must clear redo future');
+});
+
+test('studioSettings: safe defaults for model, Whisper fallback, and snapping', () => {
+  assert.equal(DEFAULT_STUDIO_SETTINGS.useGeminiAudioFallback, true);
+  assert.equal(DEFAULT_STUDIO_SETTINGS.gridMoveSnap, 0.1);
+  assert.equal(DEFAULT_STUDIO_SETTINGS.gridRotSnapDeg, 15);
+  assert.equal(DEFAULT_STUDIO_SETTINGS.exportResolution, '1080x1920');
+});
+

@@ -1,17 +1,42 @@
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { GoogleGenAI, Type } from '@google/genai';
 import type {
+  AttachedFileRef,
   GateReport,
   LightTier,
   StudioFileKey,
   WordTiming,
 } from '../src/types/studio';
 import { buildSkillSystemPrompt, type AgentRole } from './skillsLoader';
+import { loadServerSettings } from './settingsService';
 
-function getClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
+const ALLOWED_MODELS = new Set([
+  'gemini-2.5-flash',
+  'gemini-2.5-pro',
+  'gemini-3-flash-preview',
+  'gemini-3.1-pro-preview',
+]);
+
+function resolveModel(explicit?: string): string {
+  const stored = loadServerSettings();
+  const candidate = (explicit || stored.geminiModel || 'gemini-2.5-flash').trim();
+  return ALLOWED_MODELS.has(candidate) ? candidate : 'gemini-2.5-flash';
+}
+
+function getEffectiveApiKey(apiKeyOverride?: string): string {
+  const stored = loadServerSettings();
+  return (
+    apiKeyOverride?.trim() ||
+    stored.geminiApiKeyOverride?.trim() ||
+    process.env.GEMINI_API_KEY?.trim() ||
+    ''
+  );
+}
+
+function getClient(apiKeyOverride?: string): GoogleGenAI {
+  const apiKey = getEffectiveApiKey(apiKeyOverride);
   if (!apiKey) {
     throw new Error(
-      'GEMINI_API_KEY is not configured on the server. Add your Gemini API key in Settings > Secrets.',
+      'GEMINI_API_KEY is not configured on the server. Add your key in server secrets or Settings.',
     );
   }
   return new GoogleGenAI({
@@ -22,6 +47,85 @@ function getClient(): GoogleGenAI {
       },
     },
   });
+}
+
+function buildAttachmentParts(
+  promptText: string,
+  attachments?: AttachedFileRef[],
+): string | { parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> } {
+  if (!attachments || attachments.length === 0) return promptText;
+  const parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> = [];
+  const textBlocks: string[] = [];
+
+  for (const att of attachments.slice(0, 8)) {
+    if (att.kind === 'image' && att.dataUrl) {
+      const match = att.dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+      if (match) {
+        parts.push({
+          inlineData: {
+            mimeType: match[1] || att.mimeType || 'image/png',
+            data: match[2],
+          },
+        });
+        textBlocks.push(`[Attached Reference Image: ${att.name} (${Math.round(att.size / 1024)} KB)]`);
+        continue;
+      }
+    }
+    if ((att.kind === 'code' || att.kind === 'document') && att.textContent) {
+      textBlocks.push(
+        `[Attached ${att.kind.toUpperCase()} File: ${att.name}]\n\`\`\`\n${att.textContent.slice(0, 24000)}\n\`\`\``,
+      );
+    } else {
+      textBlocks.push(
+        `[Attached File: ${att.name} (${att.mimeType || 'unknown'}, ${Math.round(att.size / 1024)} KB)]`,
+      );
+    }
+  }
+
+  const combinedText =
+    textBlocks.length > 0
+      ? `${promptText}\n\nAttached Reference Files:\n${textBlocks.join('\n\n')}`
+      : promptText;
+
+  if (parts.length === 0) return combinedText;
+  parts.push({ text: combinedText });
+  return { parts };
+}
+
+export async function testGeminiConnection(opts?: {
+  model?: string;
+  apiKeyOverride?: string;
+}): Promise<{ ok: boolean; model: string; message: string }> {
+  const model = resolveModel(opts?.model);
+  const key = getEffectiveApiKey(opts?.apiKeyOverride);
+  if (!key) {
+    return {
+      ok: false,
+      model,
+      message: 'No GEMINI_API_KEY configured on server or local override.',
+    };
+  }
+  try {
+    const ai = getClient(opts?.apiKeyOverride);
+    const res = await ai.models.generateContent({
+      model,
+      contents: 'Reply with OK in two letters.',
+    });
+    const text = (res.text ?? '').trim();
+    return {
+      ok: true,
+      model,
+      message: text
+        ? `Connected to ${model} successfully.`
+        : `Connected to ${model}.`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      model,
+      message: err instanceof Error ? err.message : String(err),
+    };
+  }
 }
 
 function parseJsonResponse<T>(rawText: string | undefined, label: string): T {
@@ -60,6 +164,7 @@ export async function generateOrRefineScript(params: {
   selectedCast?: string[];
   selectedKits?: string[];
   instructions?: string;
+  attachments?: AttachedFileRef[];
 }): Promise<GeneratedScriptResult> {
   const ai = getClient();
   const systemInstruction = buildSkillSystemPrompt('scriptwriter');
@@ -81,11 +186,10 @@ Requirements:
 3. Return valid JSON matching the schema.`;
 
   const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: prompt,
+    model: resolveModel(),
+    contents: buildAttachmentParts(prompt, params.attachments),
     config: {
       systemInstruction,
-      thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
       responseMimeType: 'application/json',
       responseSchema: {
         type: Type.OBJECT,
@@ -147,6 +251,7 @@ export async function generateProjectCode(params: {
   lightTier: LightTier;
   currentFiles: Record<StudioFileKey, string>;
   extraPrompt?: string;
+  attachments?: AttachedFileRef[];
 }): Promise<GeneratedCodeResult> {
   const ai = getClient();
   const systemInstruction = buildSkillSystemPrompt('builder');
@@ -183,11 +288,10 @@ Generate full, drop-in replacement TypeScript code for:
 Return strict JSON matching the schema.`;
 
   const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: prompt,
+    model: resolveModel(),
+    contents: buildAttachmentParts(prompt, params.attachments),
     config: {
       systemInstruction,
-      thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
       responseMimeType: 'application/json',
       responseSchema: {
         type: Type.OBJECT,
@@ -268,11 +372,10 @@ ${params.currentFiles['solids.ts']}
 Only modify the files relevant to this task. Return complete file contents for any changed file (omit unchanged files or return empty string for unchanged files).`;
 
   const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
+    model: resolveModel(),
     contents: prompt,
     config: {
       systemInstruction,
-      thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
       responseMimeType: 'application/json',
       responseSchema: {
         type: Type.OBJECT,
@@ -310,7 +413,7 @@ Only modify the files relevant to this task. Return complete file contents for a
 
 /**
  * Fallback audio transcription when local Whisper CLI is not installed on the server.
- * Uses gemini-3.5-transcribe for accurate speech recognition, then aligns word timestamps
+ * Uses Gemini multimodal audio transcription and word-level alignment
  * within the exact ffprobe duration for studio/src/engine/tools/timeline.py.
  */
 export async function transcribeAudioWithGemini(params: {
@@ -321,10 +424,10 @@ export async function transcribeAudioWithGemini(params: {
 }): Promise<{ transcript: string; words: WordTiming[] }> {
   const ai = getClient();
   const base64Audio = params.audioBuffer.toString('base64');
+  const model = resolveModel();
 
-  // Step 1: Dedicated transcription via gemini-3.5-transcribe
   const txRes = await ai.models.generateContent({
-    model: 'gemini-3.5-transcribe',
+    model,
     contents: {
       parts: [
         {
@@ -345,9 +448,8 @@ export async function transcribeAudioWithGemini(params: {
     throw new Error('Audio transcription returned empty text.');
   }
 
-  // Step 2: Produce precise word-level start/end timestamps bounded by ffprobe duration
   const alignRes = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
+    model,
     contents: {
       parts: [
         {
@@ -372,7 +474,6 @@ Rules:
       ],
     },
     config: {
-      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
       responseMimeType: 'application/json',
       responseSchema: {
         type: Type.OBJECT,
@@ -433,9 +534,10 @@ export async function editSelectedPartWithAI(params: {
   currentOverride?: import('../src/types/studio').SceneObjectOverride;
   prompt: string;
   shotName?: string;
+  attachments?: AttachedFileRef[];
 }): Promise<PartEditResult> {
   const { parsePartEditFallback } = await import('../src/utils/sceneEdits');
-  if (!process.env.GEMINI_API_KEY) {
+  if (!getEffectiveApiKey()) {
     return parsePartEditFallback(
       params.prompt,
       params.targetKind,
@@ -445,9 +547,7 @@ export async function editSelectedPartWithAI(params: {
 
   try {
     const ai = getClient();
-    const res = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: `You are editing ONE specific element inside a 3D animated short scene.
+    const promptText = `You are editing ONE specific element inside a 3D animated short scene.
 Selected Element:
 - ID: ${params.targetId}
 - Name: ${params.targetName}
@@ -464,21 +564,26 @@ Rules:
 - Modify ONLY fields explicitly requested by the user. Leave unrelated fields omitted/null.
 - For characters:
   - act must be one of: idle, talk, wave, walk, point, shrug, think, present, gasp, crossed, hip, celebrate, sit
-  - expr must be one of: neutral, happy, grin, shock, surprised, angry, sad, worried, skeptic, proud, tired
+  - expr must be one of: neutral, happy, laugh, smirk, sad, worried, panicked, angry, furious, deadpan, tired, shock, skeptical, determined, wink
   - look is a number in [-1, 1] (-1 left, 0 forward, 1 right)
   - color is a 6-digit hex color string (e.g. "#3a6ea5") for outfit/shirt color override
+  - flush is 0..1 blush/anger cheek intensity, sweat is boolean, steam is boolean
 - For props/architecture:
   - color is a 6-digit hex color string (e.g. "#8c4a32")
-  - materialClass is one of: concrete, asphalt, metal, steel, chrome, brass, paintMetal, glass, wood, brick, tile, plastic, fabric, ceramic, paper, foliage, wall, paint, grass
+  - materialClass is one of: concrete, asphalt, metal, steel, chrome, brass, paintMetal, glass, wood, brick, tile, plastic, fabric, ceramic, paper, foliage, wall, paint, grass, emissive
+  - roughness (0..1), metalness (0..1), clearcoat (0..1), emissiveIntensity (0..2.5), opacity (0..1)
 - For any object:
   - visible is boolean (only set if user asks to hide/show)
   - posDelta is [dx, dy, dz] in meters if user asks to move/nudge it
   - rotYDeg is rotation delta in degrees around Y if user asks to turn/rotate it
   - scaleFactor is a positive multiplier (e.g. 1.25 or 0.8) if user asks to scale bigger/smaller
 
-Return strict JSON.`,
+Return strict JSON.`;
+
+    const res = await ai.models.generateContent({
+      model: resolveModel(),
+      contents: buildAttachmentParts(promptText, params.attachments),
       config: {
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -486,10 +591,18 @@ Return strict JSON.`,
             summary: { type: Type.STRING },
             color: { type: Type.STRING, nullable: true },
             materialClass: { type: Type.STRING, nullable: true },
+            roughness: { type: Type.NUMBER, nullable: true },
+            metalness: { type: Type.NUMBER, nullable: true },
+            clearcoat: { type: Type.NUMBER, nullable: true },
+            emissiveIntensity: { type: Type.NUMBER, nullable: true },
+            opacity: { type: Type.NUMBER, nullable: true },
             visible: { type: Type.BOOLEAN, nullable: true },
             act: { type: Type.STRING, nullable: true },
             expr: { type: Type.STRING, nullable: true },
             look: { type: Type.NUMBER, nullable: true },
+            flush: { type: Type.NUMBER, nullable: true },
+            sweat: { type: Type.BOOLEAN, nullable: true },
+            steam: { type: Type.BOOLEAN, nullable: true },
             posDelta: {
               type: Type.ARRAY,
               items: { type: Type.NUMBER },
@@ -507,10 +620,18 @@ Return strict JSON.`,
       summary: string;
       color?: string | null;
       materialClass?: string | null;
+      roughness?: number | null;
+      metalness?: number | null;
+      clearcoat?: number | null;
+      emissiveIntensity?: number | null;
+      opacity?: number | null;
       visible?: boolean | null;
       act?: string | null;
       expr?: string | null;
       look?: number | null;
+      flush?: number | null;
+      sweat?: boolean | null;
+      steam?: boolean | null;
       posDelta?: number[] | null;
       rotYDeg?: number | null;
       scaleFactor?: number | null;
@@ -523,10 +644,25 @@ Return strict JSON.`,
     const validMats = new Set([
       'concrete', 'asphalt', 'metal', 'steel', 'chrome', 'brass', 'paintMetal',
       'glass', 'wood', 'brick', 'tile', 'plastic', 'fabric', 'ceramic',
-      'paper', 'foliage', 'wall', 'paint', 'grass',
+      'paper', 'foliage', 'wall', 'paint', 'grass', 'emissive',
     ]);
     if (parsed.materialClass && validMats.has(parsed.materialClass)) {
       patch.materialClass = parsed.materialClass as import('../src/types/studio').RcMaterialClass;
+    }
+    if (typeof parsed.roughness === 'number' && Number.isFinite(parsed.roughness)) {
+      patch.roughness = Math.max(0, Math.min(1, parsed.roughness));
+    }
+    if (typeof parsed.metalness === 'number' && Number.isFinite(parsed.metalness)) {
+      patch.metalness = Math.max(0, Math.min(1, parsed.metalness));
+    }
+    if (typeof parsed.clearcoat === 'number' && Number.isFinite(parsed.clearcoat)) {
+      patch.clearcoat = Math.max(0, Math.min(1, parsed.clearcoat));
+    }
+    if (typeof parsed.emissiveIntensity === 'number' && Number.isFinite(parsed.emissiveIntensity)) {
+      patch.emissiveIntensity = Math.max(0, Math.min(2.5, parsed.emissiveIntensity));
+    }
+    if (typeof parsed.opacity === 'number' && Number.isFinite(parsed.opacity)) {
+      patch.opacity = Math.max(0.05, Math.min(1, parsed.opacity));
     }
     if (typeof parsed.visible === 'boolean') patch.visible = parsed.visible;
     if (parsed.act) patch.act = parsed.act;
@@ -534,6 +670,11 @@ Return strict JSON.`,
     if (typeof parsed.look === 'number' && Number.isFinite(parsed.look)) {
       patch.look = Math.max(-1, Math.min(1, parsed.look));
     }
+    if (typeof parsed.flush === 'number' && Number.isFinite(parsed.flush)) {
+      patch.flush = Math.max(0, Math.min(1, parsed.flush));
+    }
+    if (typeof parsed.sweat === 'boolean') patch.sweat = parsed.sweat;
+    if (typeof parsed.steam === 'boolean') patch.steam = parsed.steam;
 
     const hasTransformNudge =
       (Array.isArray(parsed.posDelta) && parsed.posDelta.length === 3) ||

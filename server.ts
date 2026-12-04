@@ -5,6 +5,7 @@ import multer from 'multer';
 import { createServer as createViteServer } from 'vite';
 import {
   STUDIO_FILE_KEYS,
+  type AttachedFileRef,
   type LightTier,
   type SceneEdits,
   type SceneObjectOverride,
@@ -16,7 +17,12 @@ import {
   generateOrRefineScript,
   generateProjectCode,
   runSpecializedAgent,
+  testGeminiConnection,
 } from './server/geminiService';
+import {
+  getServerSettingsStatus,
+  saveServerSettings,
+} from './server/settingsService';
 import {
   buildPortableRenderScript,
   detectToolchain,
@@ -55,7 +61,7 @@ const upload = multer({
   limits: { fileSize: 40 * 1024 * 1024 },
 });
 
-app.use(express.json({ limit: '5mb' }));
+app.use(express.json({ limit: '25mb' }));
 
 function errMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -83,6 +89,63 @@ app.post('/api/toolchain/install-studio', async (_req, res) => {
     res.json({ ok: true, toolchain: info, logs: logs.slice(-40) });
   } catch (err) {
     res.status(500).json({ error: errMessage(err) });
+  }
+});
+
+// ---------- Settings & Whisper Local Status ----------
+app.get('/api/settings', async (_req, res) => {
+  try {
+    const status = await getServerSettingsStatus();
+    res.json(status);
+  } catch (err) {
+    res.status(500).json({ error: errMessage(err) });
+  }
+});
+
+app.put('/api/settings', async (req, res) => {
+  try {
+    const {
+      geminiModel,
+      geminiApiKeyOverride,
+      openaiApiKey,
+      whisperBin,
+      whisperModel,
+      useGeminiAudioFallback,
+    } = req.body as {
+      geminiModel?: string;
+      geminiApiKeyOverride?: string;
+      openaiApiKey?: string;
+      whisperBin?: string;
+      whisperModel?: string;
+      useGeminiAudioFallback?: boolean;
+    };
+    saveServerSettings({
+      ...(geminiModel !== undefined ? { geminiModel } : {}),
+      ...(geminiApiKeyOverride !== undefined ? { geminiApiKeyOverride } : {}),
+      ...(openaiApiKey !== undefined ? { openaiApiKey } : {}),
+      ...(whisperBin !== undefined ? { whisperBin } : {}),
+      ...(whisperModel !== undefined ? { whisperModel } : {}),
+      ...(useGeminiAudioFallback !== undefined
+        ? { useGeminiAudioFallback }
+        : {}),
+    });
+    const status = await getServerSettingsStatus();
+    res.json(status);
+  } catch (err) {
+    res.status(400).json({ error: errMessage(err) });
+  }
+});
+
+app.post('/api/settings/test-ai', async (req, res) => {
+  try {
+    const { model, apiKeyOverride } = (req.body ?? {}) as {
+      model?: string;
+      apiKeyOverride?: string;
+    };
+    const result = await testGeminiConnection({ model, apiKeyOverride });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ ok: false, model: '', message: errMessage(err) });
   }
 });
 
@@ -184,15 +247,23 @@ app.put('/api/projects/:id/scene-edits', (req, res) => {
 
 app.post('/api/projects/:id/edit-part', async (req, res) => {
   try {
-    const { targetId, targetName, targetKind, currentOverride, prompt, shotName } =
-      req.body as {
-        targetId?: string;
-        targetName?: string;
-        targetKind?: 'character' | 'prop' | 'architecture' | 'lighting';
-        currentOverride?: SceneObjectOverride;
-        prompt?: string;
-        shotName?: string;
-      };
+    const {
+      targetId,
+      targetName,
+      targetKind,
+      currentOverride,
+      prompt,
+      shotName,
+      attachments,
+    } = req.body as {
+      targetId?: string;
+      targetName?: string;
+      targetKind?: 'character' | 'prop' | 'architecture' | 'lighting';
+      currentOverride?: SceneObjectOverride;
+      prompt?: string;
+      shotName?: string;
+      attachments?: AttachedFileRef[];
+    };
     if (!targetId || !prompt?.trim()) {
       res.status(400).json({ error: 'Selected part ID and edit prompt are required.' });
       return;
@@ -204,6 +275,7 @@ app.post('/api/projects/:id/edit-part', async (req, res) => {
       currentOverride,
       prompt: prompt.trim(),
       shotName,
+      attachments,
     });
     res.json(result);
   } catch (err) {
@@ -347,15 +419,23 @@ app.post('/api/projects/:id/waivers', (req, res) => {
 // ---------- AI Director & Code Generation (Gemini + AnimatedShortsKit Skills) ----------
 app.post('/api/ai/script', async (req, res) => {
   try {
-    const { projectId, topicOrDraft, targetSeconds, selectedCast, selectedKits, instructions } =
-      req.body as {
-        projectId?: string;
-        topicOrDraft?: string;
-        targetSeconds?: number;
-        selectedCast?: string[];
-        selectedKits?: string[];
-        instructions?: string;
-      };
+    const {
+      projectId,
+      topicOrDraft,
+      targetSeconds,
+      selectedCast,
+      selectedKits,
+      instructions,
+      attachments,
+    } = req.body as {
+      projectId?: string;
+      topicOrDraft?: string;
+      targetSeconds?: number;
+      selectedCast?: string[];
+      selectedKits?: string[];
+      instructions?: string;
+      attachments?: AttachedFileRef[];
+    };
     if (!topicOrDraft?.trim()) {
       res.status(400).json({ error: 'Please provide a story topic or script draft.' });
       return;
@@ -366,6 +446,7 @@ app.post('/api/ai/script', async (req, res) => {
       selectedCast,
       selectedKits,
       instructions,
+      attachments,
     });
     if (projectId) {
       writeProjectMeta(projectId, {
@@ -383,10 +464,11 @@ app.post('/api/ai/script', async (req, res) => {
 
 app.post('/api/ai/generate-code', async (req, res) => {
   try {
-    const { projectId, extraPrompt, autoEstimateTimeline } = req.body as {
+    const { projectId, extraPrompt, autoEstimateTimeline, attachments } = req.body as {
       projectId?: string;
       extraPrompt?: string;
       autoEstimateTimeline?: boolean;
+      attachments?: AttachedFileRef[];
     };
     if (!projectId) {
       res.status(400).json({ error: 'projectId is required.' });
@@ -406,6 +488,7 @@ app.post('/api/ai/generate-code', async (req, res) => {
       lightTier: detail.meta.lightTier,
       currentFiles: detail.files,
       extraPrompt,
+      attachments,
     });
     const updated = saveProjectFiles(
       projectId,

@@ -11,6 +11,7 @@ import type {
 } from '../src/types/studio';
 import { parseGateOutput } from '../src/utils/studioParser';
 import { transcribeAudioWithGemini } from './geminiService';
+import { loadServerSettings } from './settingsService';
 import {
   STUDIO_OUT_DIR,
   STUDIO_PUBLIC_DIR,
@@ -51,6 +52,7 @@ function findBinary(candidates: string[]): Promise<string | null> {
 }
 
 export async function detectToolchain(): Promise<ToolchainInfo> {
+  const settings = loadServerSettings();
   const [nodeBin, pyBin, ffmpegBin, ffprobeBin, whisperBin] = await Promise.all([
     findBinary(['node']),
     findBinary(['python3', 'python']),
@@ -58,6 +60,7 @@ export async function detectToolchain(): Promise<ToolchainInfo> {
     findBinary(['ffprobe']),
     findBinary(
       [
+        settings.whisperBin || '',
         process.env.WHISPER_BIN || '',
         path.join(WORKSPACE_ROOT, 'tools', 'whisper', 'whisper-cli'),
         'whisper-cli',
@@ -167,6 +170,7 @@ export async function processVoiceoverUpload(params: {
   const durationSec = Math.max(0.5, Number.parseFloat(durOut.trim()) || 5.0);
 
   // 3. Word-level timing via local Whisper if available, else Gemini transcription
+  const serverSettings = loadServerSettings();
   const toolchain = await detectToolchain();
   let words: WordTiming[] = [];
   let transcript = '';
@@ -176,6 +180,7 @@ export async function processVoiceoverUpload(params: {
     try {
       const whisperOutBase = path.join(audioWorkDir, 'whisper_out');
       const modelPath =
+        serverSettings.whisperModel ||
         process.env.WHISPER_MODEL ||
         path.join(WORKSPACE_ROOT, 'tools', 'whisper', 'ggml-base.en.bin');
       if (toolchain.whisper.includes('whisper-cli') && fs.existsSync(modelPath)) {
@@ -208,12 +213,16 @@ export async function processVoiceoverUpload(params: {
         if (words.length > 0) engineUsed = 'whisper';
       }
     } catch {
-      // Fall through cleanly to Gemini transcription if local Whisper fails
       words = [];
     }
   }
 
   if (words.length === 0) {
+    if (!serverSettings.useGeminiAudioFallback) {
+      throw new Error(
+        'Local Whisper binary or model was not found, and Gemini Audio Timestamp Fallback is turned off in Settings.',
+      );
+    }
     const wavBuffer = fs.readFileSync(normalizedWavPath);
     const tx = await transcribeAudioWithGemini({
       audioBuffer: wavBuffer,

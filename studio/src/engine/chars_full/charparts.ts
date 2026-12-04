@@ -1242,20 +1242,38 @@ export function hatTex(who: Who, view: View): PartTex | null {
 }
 
 // ---------- face layers (shared by everybody; anchor = their own centre) ----------
-export type Expr = 'neutral' | 'happy' | 'fake' | 'sad' | 'smirk' | 'worried' | 'surprised' | 'closed' | 'wink' | 'angry' | 'smug' | 'tired' | 'proud'
-  | 'rage' | 'furious' | 'grin' | 'shock';   // FACES: peak-only expressions (teeth grid / big open mouth) - the defaults are small asymmetric mouths
-type EyeK = 'dot' | 'happy' | 'wide' | 'half' | 'closed' | 'wink' | 'tired' | 'blink' | 'lid';
-type BrowK = 'flat' | 'up' | 'high' | 'worried' | 'angry' | 'smirk';
-export type MouthK = 'line' | 'smile' | 'grin' | 'teeth' | 'frown' | 'smirk' | 'o' | 'wavy' | 'pant' | 'grit';
-// FACES: RC default = lidded deadpan eye + thick angled brow + small (10-15 % HW) asymmetric mouth; teeth grids only for rage / fake / grin
+export type Expr =
+  | 'neutral' | 'happy' | 'laugh' | 'fake' | 'sad' | 'smirk' | 'worried' | 'panicked'
+  | 'surprised' | 'closed' | 'wink' | 'angry' | 'smug' | 'tired' | 'proud'
+  | 'rage' | 'furious' | 'grin' | 'shock' | 'deadpan' | 'skeptical' | 'determined';
+type EyeK = 'dot' | 'happy' | 'wide' | 'panic' | 'tear' | 'half' | 'closed' | 'wink' | 'tired' | 'blink' | 'lid' | 'glare';
+type BrowK = 'flat' | 'up' | 'high' | 'worried' | 'panic' | 'angry' | 'furious' | 'smirk' | 'skeptical' | 'determined';
+export type MouthK = 'line' | 'smile' | 'laugh' | 'grin' | 'teeth' | 'frown' | 'sadFrown' | 'smirk' | 'o' | 'wavy' | 'panic' | 'pant' | 'grit' | 'firm';
 export const EXPR: Record<Expr, {e: EyeK; b: BrowK; m: MouthK}> = {
-  neutral: {e: 'lid', b: 'flat', m: 'line'}, happy: {e: 'happy', b: 'up', m: 'smile'}, fake: {e: 'wide', b: 'high', m: 'teeth'},
-  sad: {e: 'dot', b: 'worried', m: 'frown'}, smirk: {e: 'half', b: 'smirk', m: 'smirk'}, worried: {e: 'wide', b: 'worried', m: 'wavy'},
-  surprised: {e: 'wide', b: 'high', m: 'o'}, closed: {e: 'closed', b: 'flat', m: 'smile'}, wink: {e: 'wink', b: 'smirk', m: 'smirk'},
-  angry: {e: 'lid', b: 'angry', m: 'frown'}, smug: {e: 'half', b: 'smirk', m: 'smile'}, tired: {e: 'tired', b: 'worried', m: 'pant'}, proud: {e: 'lid', b: 'up', m: 'smirk'},
-  rage: {e: 'dot', b: 'angry', m: 'grit'}, furious: {e: 'lid', b: 'angry', m: 'grit'}, grin: {e: 'wide', b: 'up', m: 'grin'}, shock: {e: 'wide', b: 'high', m: 'teeth'},
+  neutral: {e: 'lid', b: 'flat', m: 'line'},
+  deadpan: {e: 'half', b: 'flat', m: 'line'},
+  happy: {e: 'happy', b: 'up', m: 'smile'},
+  laugh: {e: 'happy', b: 'high', m: 'laugh'},
+  fake: {e: 'wide', b: 'high', m: 'teeth'},
+  sad: {e: 'tear', b: 'worried', m: 'sadFrown'},
+  smirk: {e: 'half', b: 'smirk', m: 'smirk'},
+  skeptical: {e: 'half', b: 'skeptical', m: 'line'},
+  determined: {e: 'glare', b: 'determined', m: 'firm'},
+  worried: {e: 'wide', b: 'worried', m: 'wavy'},
+  panicked: {e: 'panic', b: 'panic', m: 'panic'},
+  surprised: {e: 'wide', b: 'high', m: 'o'},
+  closed: {e: 'closed', b: 'flat', m: 'smile'},
+  wink: {e: 'wink', b: 'smirk', m: 'smirk'},
+  angry: {e: 'glare', b: 'angry', m: 'frown'},
+  smug: {e: 'half', b: 'smirk', m: 'smile'},
+  tired: {e: 'tired', b: 'worried', m: 'pant'},
+  proud: {e: 'lid', b: 'up', m: 'smirk'},
+  rage: {e: 'panic', b: 'furious', m: 'grit'},
+  furious: {e: 'glare', b: 'furious', m: 'grit'},
+  grin: {e: 'wide', b: 'up', m: 'grin'},
+  shock: {e: 'panic', b: 'high', m: 'o'},
 };
-export type Vis = 'M' | 'A' | 'E' | 'O';
+export type Vis = 'M' | 'A' | 'E' | 'O' | 'F';
 const EX = 0.075;   // eye half spacing
 /** q = pupil offset step (-2..2, toward the gaze target) for eyes that have whites; black-oval eyes move as a whole (rig) */
 export function eyesTex(k: EyeK, q = 0, rc = false): PartTex {
@@ -1267,18 +1285,35 @@ export function eyesTex(k: EyeK, q = 0, rc = false): PartTex {
       if (k === 'wink') kk = s > 0 ? 'happy' : 'dot';
       g.beginPath();
       if (kk === 'dot') { ell(g, x, 0, 0.019, 0.027); g.fillStyle = INK; g.fill(); g.beginPath(); g.arc(x - 0.006, -0.01, 0.0055, 0, 7); g.fillStyle = '#fff'; g.fill(); }
-      else if (kk === 'wide') { ell(g, x, 0, 0.034, 0.038); fillInk(g, '#fff', 0.008); g.beginPath(); g.arc(x + px, 0.004, 0.014, 0, 7); g.fillStyle = INK; g.fill(); g.beginPath(); g.arc(x + px - 0.004, -0.001, 0.004, 0, 7); g.fillStyle = '#fff'; g.fill(); }
-      else if (kk === 'lid') { // FACES: RC deadpan - tall black oval, flat upper lid cutting across the top third, lid bar tilts down toward the nose
-        g.save(); g.beginPath(); g.moveTo(x - 0.05, -0.006 + s * 0.002); g.lineTo(x + 0.05, -0.006 - s * 0.002); g.lineTo(x + 0.05, 0.06); g.lineTo(x - 0.05, 0.06); g.closePath(); g.clip();
+      else if (kk === 'wide' || kk === 'panic') {
+        const rx = kk === 'panic' ? 0.038 : 0.034, ry = kk === 'panic' ? 0.044 : 0.038;
+        ell(g, x, 0, rx, ry); fillInk(g, '#fff', 0.008);
+        const pr = kk === 'panic' ? 0.0085 : 0.014;
+        g.beginPath(); g.arc(x + px, 0.003, pr, 0, 7); g.fillStyle = INK; g.fill();
+        if (kk === 'panic') { g.beginPath(); g.arc(x + px, 0.003, pr + 0.005, 0, 7); g.lineWidth = 0.003; g.strokeStyle = 'rgba(36,23,38,.45)'; g.stroke(); }
+        g.beginPath(); g.arc(x + px - 0.003, -0.001, 0.0035, 0, 7); g.fillStyle = '#fff'; g.fill();
+      }
+      else if (kk === 'tear') {
+        ell(g, x, 0.004, 0.022, 0.031); g.fillStyle = INK; g.fill();
+        g.beginPath(); g.arc(x - 0.007, -0.008, 0.0065, 0, 7); g.fillStyle = '#fff'; g.fill();
+        g.beginPath(); ell(g, x + s * 0.005, 0.026, 0.016, 0.007); g.fillStyle = 'rgba(155,216,245,0.85)'; g.fill();
+      }
+      else if (kk === 'lid' || kk === 'glare') {
+        const tilt = kk === 'glare' ? 0.012 : 0.002;
+        g.save(); g.beginPath(); g.moveTo(x - 0.05, -0.006 + s * tilt); g.lineTo(x + 0.05, -0.006 - s * tilt); g.lineTo(x + 0.05, 0.06); g.lineTo(x - 0.05, 0.06); g.closePath(); g.clip();
         g.beginPath(); ell(g, x, 0.004, 0.0205, 0.03); g.fillStyle = INK; g.fill(); g.restore();
-        brush(g, [x - s * 0.031, -0.0075 - 0.0005], [x, -0.0075], [x + s * 0.031, -0.0055], 0.009, 0.0095, 0.004); }
-      else if (kk === 'happy') brush(g, [x - 0.026, 0.0075], [x, -0.0315], [x + 0.026, 0.0075], 0.004, 0.013, 0.004);   // SHAPE: tapered arcs
+        brush(g, [x - s * 0.033, -0.0075 - tilt * 0.8], [x, -0.0075], [x + s * 0.033, -0.0055 + tilt * 0.8], 0.01, 0.0105, 0.004);
+      }
+      else if (kk === 'happy') brush(g, [x - 0.026, 0.0075], [x, -0.0315], [x + 0.026, 0.0075], 0.004, 0.013, 0.004);
       else if (kk === 'closed') brush(g, [x - 0.0224, -0.003], [x, 0.027], [x + 0.0224, -0.003], 0.004, 0.012, 0.004);
       else if (kk === 'blink') { g.moveTo(x - 0.022, 0.004); g.quadraticCurveTo(x, 0.01, x + 0.022, 0.004); g.lineWidth = 0.01; g.strokeStyle = INK; g.stroke(); }
       else if (kk === 'half' || kk === 'tired') {
         g.ellipse(x, 0, 0.02, 0.026, 0, 0, Math.PI); g.closePath(); g.fillStyle = INK; g.fill();
         g.beginPath(); g.moveTo(x - 0.03, -0.001); g.lineTo(x + 0.03, -0.001); g.lineWidth = 0.009; g.strokeStyle = INK; g.stroke();
-        if (kk === 'tired') { g.beginPath(); g.arc(x, 0.012, 0.026, Math.PI * 0.2, Math.PI * 0.8); g.lineWidth = 0.004; g.strokeStyle = 'rgba(36,23,38,.6)'; g.stroke(); }
+        if (kk === 'tired') {
+          g.beginPath(); g.arc(x, 0.014, 0.027, Math.PI * 0.18, Math.PI * 0.82); g.lineWidth = 0.005; g.strokeStyle = 'rgba(36,23,38,.65)'; g.stroke();
+          g.beginPath(); g.arc(x, 0.022, 0.022, Math.PI * 0.25, Math.PI * 0.75); g.lineWidth = 0.0035; g.strokeStyle = 'rgba(92,70,110,.45)'; g.stroke();
+        }
       }
     }
   });
@@ -1286,18 +1321,34 @@ export function eyesTex(k: EyeK, q = 0, rc = false): PartTex {
 function eyesTexRC4(k: EyeK, q = 0): PartTex {
   const qq = Math.max(-2, Math.min(2, Math.round(q)));
   const px = qq * 0.0075;
-  return mk(`eyesRC4v2:${k}:${qq}`, 0.34, 0.16, 0.17, 0.08, 1300, (g) => {
+  return mk(`eyesRC4v3:${k}:${qq}`, 0.34, 0.16, 0.17, 0.08, 1300, (g) => {
     for (const s of [-1, 1]) {
       const x = s * 0.082; let kk = k;
       if (k === 'wink') kk = s > 0 ? 'happy' : 'lid';
       if (kk === 'happy') { brush(g, [x - 0.03, 0.026], [x, -0.014], [x + 0.03, 0.026], 0.005, 0.014, 0.005); continue; }
       g.beginPath();
-      if (kk === 'wide') {
-        // Widened crisp sclera + dark ink outline + expressive pupil for shock/surprised/worried/grin
-        ell(g, x, 0.014, 0.034, 0.042);
+      if (kk === 'wide' || kk === 'panic') {
+        const rx = kk === 'panic' ? 0.039 : 0.034;
+        const ry = kk === 'panic' ? 0.047 : 0.042;
+        ell(g, x, 0.014, rx, ry);
         fillInk(g, '#ffffff', 0.0085);
-        g.beginPath(); ell(g, x + px, 0.016, 0.0135, 0.0165); g.fillStyle = INK; g.fill();
-        g.beginPath(); g.arc(x + px - 0.0045, 0.010, 0.0042, 0, 7); g.fillStyle = '#ffffff'; g.fill();
+        const prx = kk === 'panic' ? 0.0085 : 0.0135;
+        const pry = kk === 'panic' ? 0.010 : 0.0165;
+        g.beginPath(); ell(g, x + px, 0.016, prx, pry); g.fillStyle = INK; g.fill();
+        if (kk === 'panic') {
+          g.beginPath(); ell(g, x + px, 0.016, prx + 0.006, pry + 0.006);
+          g.lineWidth = 0.0032; g.strokeStyle = 'rgba(36,23,38,0.42)'; g.stroke();
+        }
+        g.beginPath(); g.arc(x + px - 0.0035, 0.011, 0.0038, 0, 7); g.fillStyle = '#ffffff'; g.fill();
+        continue;
+      }
+      if (kk === 'tear') {
+        ell(g, x, 0.016, 0.026, 0.036); g.fillStyle = INK; g.fill();
+        g.beginPath(); g.arc(x - 0.007, 0.004, 0.0068, 0, 7); g.fillStyle = '#ffffff'; g.fill();
+        g.beginPath(); g.arc(x + 0.007, 0.024, 0.0036, 0, 7); g.fillStyle = 'rgba(200,242,255,0.92)'; g.fill();
+        // Shimmering tear pool along lower rim
+        g.beginPath(); ell(g, x + s * 0.006, 0.044, 0.020, 0.008); g.fillStyle = 'rgba(145,214,248,0.88)'; g.fill();
+        g.lineWidth = 0.0032; g.strokeStyle = INK; g.stroke();
         continue;
       }
       if (kk === 'dot') {
@@ -1305,19 +1356,39 @@ function eyesTexRC4(k: EyeK, q = 0): PartTex {
         g.beginPath(); g.arc(x - 0.006, 0.006, 0.0052, 0, 7); g.fillStyle = '#ffffff'; g.fill();
         continue;
       }
-      // Tall crisp oval eyes with slanted flat upper lid for deadpan / annoyed / half / tired
-      g.save(); g.beginPath(); g.moveTo(x - 0.06, -0.006 + s * 0.0025); g.lineTo(x + 0.06, -0.006 - s * 0.0025); g.lineTo(x + 0.06, 0.07); g.lineTo(x - 0.06, 0.07); g.closePath(); g.clip();
+      // Tall crisp oval eyes with flat or fiercely slanted upper lid for deadpan / glare / half / tired
+      const slant = kk === 'glare' ? 0.015 : kk === 'half' ? 0.004 : 0.0025;
+      const lidY = kk === 'half' || kk === 'tired' ? 0.004 : -0.006;
+      g.save();
+      g.beginPath();
+      g.moveTo(x - 0.06, lidY + s * slant);
+      g.lineTo(x + 0.06, lidY - s * slant);
+      g.lineTo(x + 0.06, 0.072);
+      g.lineTo(x - 0.06, 0.072);
+      g.closePath();
+      g.clip();
       g.beginPath(); ell(g, x, 0.012, 0.027, 0.040); g.fillStyle = INK; g.fill();
-      g.beginPath(); g.arc(x - 0.007, 0.006, 0.0045, 0, 7); g.fillStyle = 'rgba(255,255,255,0.82)'; g.fill();
+      g.beginPath(); g.arc(x - 0.007, 0.008, 0.0045, 0, 7); g.fillStyle = 'rgba(255,255,255,0.82)'; g.fill();
       g.restore();
-      brush(g, [x - s * 0.046, -0.0085], [x, -0.0075], [x + s * 0.046, -0.0045], 0.0095, 0.0125, 0.005);
-      if (kk === 'tired') { g.beginPath(); g.arc(x, 0.028, 0.032, Math.PI * 0.2, Math.PI * 0.8); g.lineWidth = 0.0045; g.strokeStyle = 'rgba(36,32,34,.58)'; g.stroke(); }
+      brush(
+        g,
+        [x - s * 0.046, lidY - 0.002 - slant * 0.7],
+        [x, lidY - 0.001],
+        [x + s * 0.046, lidY + 0.002 + slant * 0.7],
+        0.0095,
+        0.013,
+        0.005,
+      );
+      if (kk === 'tired') {
+        g.beginPath(); g.arc(x, 0.030, 0.033, Math.PI * 0.18, Math.PI * 0.82); g.lineWidth = 0.005; g.strokeStyle = 'rgba(36,32,34,.62)'; g.stroke();
+        g.beginPath(); g.arc(x, 0.040, 0.026, Math.PI * 0.24, Math.PI * 0.76); g.lineWidth = 0.004; g.strokeStyle = 'rgba(84,64,104,.48)'; g.stroke();
+      }
     }
   });
 }
 /** Video 2 wedge eyebrows with RC4 positioning */
 function browsTexRC4(k: BrowK): PartTex {
-  return mk(`browsRC4w:${k}`, 0.36, 0.15, 0.18, 0.075, 1300, (g) => {
+  return mk(`browsRC4w2:${k}`, 0.36, 0.15, 0.18, 0.075, 1300, (g) => {
     for (const s of [-1, 1]) {
       const i = s * 0.022, o = s * 0.132, W0 = 0.021, WM = 0.0195, W1 = 0.006;
       const b = (y0: number, cy: number, y1: number, w0 = W0) => brush(g, [i, y0], [(i + o) / 2, cy], [o, y1], w0, WM, W1);
@@ -1325,30 +1396,37 @@ function browsTexRC4(k: BrowK): PartTex {
       else if (k === 'up') b(0.002, -0.022, 0.0);
       else if (k === 'high') b(-0.016, -0.04, -0.016);
       else if (k === 'worried') b(-0.022, -0.008, 0.01);
+      else if (k === 'panic') b(-0.034, -0.016, 0.016);
       else if (k === 'angry') b(0.018, 0.0, -0.012, 0.026);
+      else if (k === 'furious') b(0.030, 0.006, -0.020, 0.030);
+      else if (k === 'determined') b(0.012, -0.004, -0.008, 0.025);
+      else if (k === 'skeptical') { if (s > 0) b(-0.016, -0.042, -0.010); else b(0.012, 0.006, 0.002); }
       else if (k === 'smirk') { if (s > 0) b(-0.01, -0.036, -0.012); else b(0.008, 0.004, 0.004); }
     }
   });
 }
-/** SHAPE: brows are wedges - thick blunt inner end (24 mm), tapering to a point outside (was a uniform 15 mm stroke) */
+/** SHAPE: brows are wedges - thick blunt inner end, tapering to a point outside */
 export function browsTex(k: BrowK, rc = false): PartTex {
   if (rc) return browsTexRC4(k);
-  return mk(`brows3:${k}`, 0.36, 0.15, 0.18, 0.075, 1300, (g) => {
+  return mk(`brows4:${k}`, 0.36, 0.15, 0.18, 0.075, 1300, (g) => {
     for (const s of [-1, 1]) {
-      // FACES: RC brows are blunt dark slabs 4-6 % HW thick, ~23 % HW long, close to the eyes, always tilted
-      const i = s * 0.022, o = s * 0.134, W0 = 0.021, WM = 0.0195, W1 = 0.008;   // LINE-AGENT: RC brows measure ~3 % HW thick (were 0.029/0.026/0.011 = 5-5.7 % rendered)
+      const i = s * 0.022, o = s * 0.134, W0 = 0.021, WM = 0.0195, W1 = 0.008;
       const b = (y0: number, cy: number, y1: number, w0 = W0) => brush(g, [i, y0], [(i + o) / 2, cy], [o, y1], w0, WM, W1);
       if (k === 'flat') b(0.01, -0.004, -0.004);
       else if (k === 'up') b(0.002, -0.026, -0.002);
       else if (k === 'high') b(-0.016, -0.044, -0.018);
       else if (k === 'worried') b(-0.024, -0.008, 0.012);
+      else if (k === 'panic') b(-0.036, -0.018, 0.018);
       else if (k === 'angry') b(0.022, 0.002, -0.014, 0.028);
+      else if (k === 'furious') b(0.032, 0.008, -0.022, 0.032);
+      else if (k === 'determined') b(0.014, -0.002, -0.01, 0.026);
+      else if (k === 'skeptical') { if (s > 0) b(-0.018, -0.044, -0.012); else b(0.014, 0.008, 0.002); }
       else if (k === 'smirk') { if (s > 0) b(-0.012, -0.042, -0.014); else b(0.012, 0.008, 0.004); }
     }
   });
 }
 export function mouthTex(m: MouthK, v: Vis): PartTex {
-  return mk(`mouth2:${m}:${v}`, 0.28, 0.2, 0.14, 0.08, 1300, (g) => {
+  return mk(`mouth3:${m}:${v}`, 0.28, 0.2, 0.14, 0.08, 1300, (g) => {
     const L = 0.0095; g.strokeStyle = INK; g.lineWidth = L;
     const openD = (w: number, h: number, teeth = true) => { // open "D" mouth with tongue + top teeth
       const P = () => { g.moveTo(-w, -0.012); g.quadraticCurveTo(0, -0.022, w, -0.012); g.quadraticCurveTo(w * 0.95, h, 0, h); g.quadraticCurveTo(-w * 0.95, h, -w, -0.012); g.closePath(); };
@@ -1357,7 +1435,7 @@ export function mouthTex(m: MouthK, v: Vis): PartTex {
       if (teeth) { g.fillStyle = '#fff'; g.fillRect(-w, -0.03, w * 2, 0.026); }
       g.restore(); g.beginPath(); P(); inkS(g, L);
     };
-    const teethBox = (w: number, h: number, gap: number) => { // rounded box of teeth (reference "grin")
+    const teethBox = (w: number, h: number, gap: number) => {
       const P = () => { const r = Math.min(h / 2, 0.02); g.moveTo(-w + r, -h / 2); g.lineTo(w - r, -h / 2); g.quadraticCurveTo(w, -h / 2, w, -h / 2 + r); g.lineTo(w, h / 2 - r); g.quadraticCurveTo(w, h / 2, w - r, h / 2); g.lineTo(-w + r, h / 2); g.quadraticCurveTo(-w, h / 2, -w, h / 2 - r); g.lineTo(-w, -h / 2 + r); g.quadraticCurveTo(-w, -h / 2, -w + r, -h / 2); g.closePath(); };
       g.beginPath(); P(); g.fillStyle = gap > 0 ? '#6a1e2a' : '#fff'; g.fill();
       g.save(); g.beginPath(); P(); g.clip(); g.fillStyle = '#fff';
@@ -1369,27 +1447,49 @@ export function mouthTex(m: MouthK, v: Vis): PartTex {
     };
     const talkOpen = v !== 'M';
     if (m === 'teeth' || m === 'grit') {
-      const w = m === 'teeth' ? 0.06 : 0.048;   // FACES: peak-only (rage / fake / shock)
-      teethBox(w, v === 'A' ? 0.06 : v === 'O' ? 0.055 : 0.042, v === 'A' ? 0.022 : v === 'O' ? 0.016 : v === 'E' ? 0.008 : 0);
-      if (m === 'teeth') { g.beginPath(); g.moveTo(-w - 0.012, -0.016); g.quadraticCurveTo(-w - 0.004, -0.004, -w, 0.0); g.moveTo(w + 0.012, -0.016); g.quadraticCurveTo(w + 0.004, -0.004, w, 0.0); g.lineWidth = 0.007; g.stroke(); }
+      const w = m === 'teeth' ? 0.06 : 0.052;
+      teethBox(w, v === 'A' ? 0.06 : v === 'O' ? 0.055 : 0.044, v === 'A' ? 0.022 : v === 'O' ? 0.016 : v === 'E' ? 0.008 : 0);
+      // Cheek tension creases on gritted/bared teeth
+      g.beginPath(); g.moveTo(-w - 0.012, -0.016); g.quadraticCurveTo(-w - 0.004, -0.004, -w, 0.0); g.moveTo(w + 0.012, -0.016); g.quadraticCurveTo(w + 0.004, -0.004, w, 0.0); g.lineWidth = 0.007; g.stroke();
       return;
     }
     if (talkOpen) {
-      // FACES: talking shapes stay small (A ~14 % HW); only 'grin' opens wide
-      if (v === 'A') openD(m === 'grin' ? 0.058 : 0.036, m === 'grin' ? 0.065 : 0.045, m === 'grin');
-      else if (v === 'E') openD(m === 'grin' ? 0.06 : 0.038, 0.026, m === 'grin');
+      if (v === 'A') openD(m === 'grin' || m === 'laugh' ? 0.06 : 0.036, m === 'grin' || m === 'laugh' ? 0.068 : 0.045, m === 'grin' || m === 'laugh');
+      else if (v === 'E') openD(m === 'grin' || m === 'laugh' ? 0.06 : 0.038, 0.026, m === 'grin' || m === 'laugh');
+      else if (v === 'F') {
+        // Upper teeth touching lower lip for 'F'/'V' viseme
+        g.beginPath(); g.rect(-0.028, -0.008, 0.056, 0.016); g.fillStyle = '#fff'; g.fill(); inkS(g, 0.007);
+        brush(g, [-0.032, 0.010], [0, 0.014], [0.032, 0.010], 0.004, 0.009, 0.004);
+      }
       else { g.beginPath(); ell(g, 0.003, 0.01, 0.019, 0.025); g.fillStyle = '#6a1e2a'; g.fill(); inkS(g, L); }
       return;
     }
     g.beginPath();
-    // FACES: RC mouths are SMALL (10-15 % HW = 50-75 mm) and asymmetric - one corner higher / off-centre
     if (m === 'line') brush(g, [-0.024, 0.005], [0.004, 0.008], [0.03, -0.005], 0.004, 0.0105, 0.005);
+    else if (m === 'firm') brush(g, [-0.032, 0.006], [0.0, 0.002], [0.032, 0.006], 0.006, 0.012, 0.006);
     else if (m === 'smile') brush(g, [-0.03, -0.002], [0.0, 0.024], [0.036, -0.016], 0.004, 0.0115, 0.005);
-    else if (m === 'grin') openD(0.058, 0.065);
+    else if (m === 'laugh') openD(0.064, 0.072, true);
+    else if (m === 'grin') openD(0.058, 0.065, true);
     else if (m === 'frown') brush(g, [-0.03, 0.01], [-0.004, -0.012], [0.028, 0.018], 0.005, 0.011, 0.004);
+    else if (m === 'sadFrown') brush(g, [-0.032, 0.022], [0.0, -0.012], [0.032, 0.022], 0.005, 0.0115, 0.005);
     else if (m === 'smirk') { brush(g, [-0.026, 0.008], [0.008, 0.014], [0.036, -0.012], 0.004, 0.0105, 0.006); g.beginPath(); g.moveTo(0.032, -0.02); g.quadraticCurveTo(0.043, -0.011, 0.038, -0.003); g.lineWidth = 0.0055; g.stroke(); }
-    else if (m === 'o') { ell(g, 0.004, 0.008, 0.016, 0.021); g.fillStyle = '#6a1e2a'; g.fill(); inkS(g, L); }
-    else if (m === 'wavy') { g.moveTo(-0.03, 0.006); for (let i = 1; i <= 5; i++) g.lineTo(-0.03 + i * 0.0125, (i % 2 ? -0.005 : 0.005) - i * 0.0015); g.lineWidth = 0.0094; g.stroke(); }   // LINE-AGENT: RC mouth strokes ~2 % HW (was 0.0075; <0.0095 keeps the taper)
+    else if (m === 'o') { ell(g, 0.004, 0.008, 0.018, 0.024); g.fillStyle = '#6a1e2a'; g.fill(); inkS(g, L); }
+    else if (m === 'wavy') { g.moveTo(-0.03, 0.006); for (let i = 1; i <= 5; i++) g.lineTo(-0.03 + i * 0.0125, (i % 2 ? -0.005 : 0.005) - i * 0.0015); g.lineWidth = 0.0094; g.stroke(); }
+    else if (m === 'panic') {
+      // Open trembling wavy panic mouth
+      const P = () => {
+        g.moveTo(-0.042, 0.002);
+        g.quadraticCurveTo(-0.02, -0.016, 0, -0.008);
+        g.quadraticCurveTo(0.02, -0.016, 0.042, 0.002);
+        g.quadraticCurveTo(0.036, 0.038, 0, 0.032);
+        g.quadraticCurveTo(-0.036, 0.038, -0.042, 0.002);
+        g.closePath();
+      };
+      g.beginPath(); P(); g.fillStyle = '#6a1e2a'; g.fill();
+      g.save(); g.beginPath(); P(); g.clip();
+      g.fillStyle = '#fff'; g.fillRect(-0.042, -0.018, 0.084, 0.014);
+      g.restore(); g.beginPath(); P(); inkS(g, L);
+    }
     else if (m === 'pant') { ell(g, 0, 0.012, 0.03, 0.026); g.fillStyle = '#6a1e2a'; g.fill(); g.save(); g.clip(); g.beginPath(); ell(g, 0, 0.034, 0.02, 0.014); g.fillStyle = '#e8737a'; g.fill(); g.restore(); g.beginPath(); ell(g, 0, 0.012, 0.03, 0.026); inkS(g, L); }
   });
 }

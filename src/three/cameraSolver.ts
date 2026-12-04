@@ -5,7 +5,12 @@
 // - Decoupled aim (easeOut lead) vs position (easeInOut follow) + damped settle + micro breathing drift
 // - ±5-frame triangular temporal filter over position, target, and FOV (clamped inside each shot)
 import * as THREE from 'three';
-import type { ParsedPerson, ParsedTake, ShotSize } from '../types/studio';
+import type {
+  ParsedPerson,
+  ParsedTake,
+  ShotCameraOverride,
+  ShotSize,
+} from '../types/studio';
 
 export const SIZE_DISTANCES: Record<ShotSize, number> = {
   ECU: 1.55,
@@ -38,6 +43,12 @@ export function easeRef(t: number): number {
 export function easeOutCubic(t: number): number {
   const u = clamp01(t);
   return 1 - Math.pow(1 - u, 3);
+}
+
+/** Energetic whip-pan S-curve for fast beat transitions. */
+export function easeWhip(t: number): number {
+  const u = clamp01(t);
+  return u < 0.5 ? 8 * u * u * u * u : 1 - Math.pow(-2 * u + 2, 4) / 2;
 }
 
 /** Shortest-arc angular interpolation in degrees (never wraps the long way around 360°). */
@@ -90,19 +101,13 @@ function resolveSubjectCenter(
   return center.divideScalar(pts.length);
 }
 
-/**
- * Evaluates a single unfiltered camera sample at time `rt` using:
- * - Decoupled aim (`easeOutCubic`) vs position (`easeRef`)
- * - Shortest-arc `angLerpDeg` for azimuth/elevation orbits
- * - Logarithmic distance `logLerp` for smooth dollies & push-ins
- * - Subtle settle damping & microscopic camera breathing drift
- */
 export function solveRawCameraAtTime(
   takes: ParsedTake[],
   people: ParsedPerson[],
   rt: number,
   shotName: string,
   shotStartSec = 0,
+  shotOverride?: ShotCameraOverride,
 ): SolvedCamera {
   const take =
     takes.find((t) => t.name === shotName) ??
@@ -128,7 +133,6 @@ export function solveRawCameraAtTime(
     }
   }
 
-  // Microscopic organic camera breathing (slow, gentle, zero jitter)
   const breathX = 0.006 * Math.sin(rt * 0.72);
   const breathY = 0.005 * Math.sin(rt * 0.54 + 1.1);
 
@@ -141,27 +145,45 @@ export function solveRawCameraAtTime(
         center.z + 5.2,
       ),
       target: center,
-      fov: 42,
-      dof: 0,
+      fov: shotOverride?.fov ?? 42,
+      dof: shotOverride?.dof ?? 0,
       size: 'FS',
       takeName: take.name,
     };
   }
 
-  // Decoupled aim vs position: aim leads gently with easeOutCubic, position glides with easeRef
-  const eAim = easeOutCubic(rawT);
-  const ePos = easeRef(rawT);
+  const style = shotOverride?.transition ?? 'arc';
+  const eAim = style === 'whip' ? easeWhip(rawT) : easeOutCubic(rawT);
+  const ePos =
+    style === 'whip'
+      ? easeWhip(rawT)
+      : style === 'dolly'
+        ? easeRef(rawT)
+        : style === 'pan'
+          ? easeOutCubic(rawT)
+          : easeRef(rawT);
 
   const target0 = resolveSubjectCenter(k0.subject, people);
   const target1 = resolveSubjectCenter(k1?.subject ?? k0.subject, people);
   const target = target0.clone().lerp(target1, eAim);
 
-  const az = angLerpDeg(k0.az, k1?.az ?? k0.az, ePos);
+  const localSec = Math.max(0, rt - Math.max(shotStartSec, k0.time));
+  let az = angLerpDeg(k0.az, k1?.az ?? k0.az, ePos);
   const el = angLerpDeg(k0.el, k1?.el ?? k0.el, ePos);
-  const fov = THREE.MathUtils.lerp(k0.fov, k1?.fov ?? k0.fov, ePos);
+  const baseFov = THREE.MathUtils.lerp(k0.fov, k1?.fov ?? k0.fov, ePos);
+  const fov = typeof shotOverride?.fov === 'number' ? shotOverride.fov : baseFov;
   const dist0 = SIZE_DISTANCES[k0.size] ?? 4.8;
   const dist1 = SIZE_DISTANCES[k1?.size ?? k0.size] ?? dist0;
   let dist = logLerp(dist0, dist1, ePos);
+
+  // Subtle style shaping when user chooses Arc / Dolly / Pan / Whip on a shot
+  if (style === 'arc' && shotOverride) {
+    az += Math.sin(localSec * 0.35) * 4.5;
+  } else if (style === 'dolly' && shotOverride) {
+    dist *= 1 - Math.min(0.14, localSec * 0.025);
+  } else if (style === 'pan' && shotOverride) {
+    target.x += Math.sin(localSec * 0.4) * 0.25;
+  }
 
   if (k0.push && k0.push > 1) {
     const pushDuration =
@@ -170,8 +192,6 @@ export function solveRawCameraAtTime(
     dist = logLerp(dist, dist / k0.push, pushProgress);
   }
 
-  // Gentle landing settle on arrival into the shot
-  const localSec = Math.max(0, rt - Math.max(shotStartSec, k0.time));
   const settle = settleCurve(localSec);
   const settleOffset = (1 - settle) * 0.05;
 
@@ -183,20 +203,21 @@ export function solveRawCameraAtTime(
     target.z + Math.cos(azRad) * Math.cos(elRad) * (dist + settleOffset),
   );
 
+  const solvedDof =
+    typeof shotOverride?.dof === 'number'
+      ? Math.round(shotOverride.dof)
+      : Math.round(THREE.MathUtils.lerp(k0.dof, k1?.dof ?? k0.dof, ePos));
+
   return {
     position: pos,
     target,
     fov,
-    dof: Math.round(THREE.MathUtils.lerp(k0.dof, k1?.dof ?? k0.dof, ePos)),
+    dof: solvedDof,
     size: ePos > 0.5 && k1 ? k1.size : k0.size,
     takeName: take.name,
   };
 }
 
-/**
- * Multi-frame smoothed camera solver applying a ±5-frame triangular weighted temporal filter
- * over position, target, and FOV within the current shot (cuts stay crisp; camera motion glides like silk).
- */
 export function solveSmoothedStageCamera(params: {
   takes: ParsedTake[];
   frame: number;
@@ -206,6 +227,7 @@ export function solveSmoothedStageCamera(params: {
   shotEndFrame: number;
   getPeopleAtFrame: (f: number) => ParsedPerson[];
   radiusFrames?: number;
+  shotOverride?: ShotCameraOverride;
 }): SolvedCamera {
   const {
     takes,
@@ -215,8 +237,13 @@ export function solveSmoothedStageCamera(params: {
     shotStartFrame,
     shotEndFrame,
     getPeopleAtFrame,
-    radiusFrames = 5,
+    shotOverride,
   } = params;
+
+  const radiusFrames =
+    typeof shotOverride?.smoothness === 'number'
+      ? Math.max(0, Math.min(8, Math.round(shotOverride.smoothness * 8)))
+      : (params.radiusFrames ?? 5);
 
   const safeFps = Math.max(1, fps);
   const shotStartSec = shotStartFrame / safeFps;
@@ -231,13 +258,14 @@ export function solveSmoothedStageCamera(params: {
 
   for (let k = -radiusFrames; k <= radiusFrames; k++) {
     const sf = Math.max(shotStartFrame, Math.min(maxF, frame + k));
-    const w = radiusFrames + 1 - Math.abs(k); // triangular kernel: 1,2,3,4,5,6,5,4,3,2,1
+    const w = radiusFrames + 1 - Math.abs(k);
     const sample = solveRawCameraAtTime(
       takes,
       getPeopleAtFrame(sf),
       sf / safeFps,
       shotName,
       shotStartSec,
+      shotOverride,
     );
     if (k === 0) centerSample = sample;
     accPos.addScaledVector(sample.position, w);

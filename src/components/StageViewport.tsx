@@ -9,20 +9,27 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
   Camera,
+  Gauge,
   Orbit,
   Pause,
   Play,
   RotateCcw,
+  SlidersHorizontal,
+  Subtitles,
 } from 'lucide-react';
 import type {
   EditableObjectInfo,
   LightTier,
+  LightingMeterReading,
   ParsedLook,
   ParsedTake,
   ParsedTimeline,
   RcMaterialClass,
   SceneEdits,
+  SceneLightingConfig,
   SceneTransform,
+  ShotCameraOverride,
+  ShotTransitionStyle,
 } from '../types/studio';
 import {
   getCaptionAtFrame,
@@ -37,13 +44,22 @@ import {
   disposeObject3D,
   getLightingColors,
   setCharTint,
-  setFaceLight,
   solveSmoothedStageCamera,
 } from '../three/stageScene';
+import { setFaceLightFromConfig } from '../three/faceLight';
+import {
+  createLightingConfig,
+  defaultPresetForTod,
+  evaluateLightingMeter,
+  sunSphericalToCartesian,
+} from '../three/lightingPresets';
 import {
   RC_GRADE_SHADER,
   RC_MAT,
   createSkyEnv,
+  loadCustomTextureFromDataUrl,
+  rcMaps,
+  type RcMapKind,
   type SkyEnvMode,
 } from '../three/rcMaps';
 
@@ -66,12 +82,40 @@ interface StageViewportProps {
   onChangeViewMode: (mode: ViewportViewMode) => void;
   gizmoMode: GizmoMode;
   snapEnabled: boolean;
+  gridMoveSnap: number;
+  gridRotSnapDeg: number;
+  showLightingMeter: boolean;
+  onToggleLightingMeter: () => void;
+  showCaptions: boolean;
+  onToggleCaptions: () => void;
   selectedObjectId: string | null;
   onSelectObject: (id: string | null) => void;
   sceneEdits: SceneEdits;
   onTransformObject: (id: string, transform: SceneTransform) => void;
+  onUpdateShotOverride: (shotName: string, override: ShotCameraOverride | null) => void;
   onObjectsChange: (objects: EditableObjectInfo[]) => void;
 }
+
+const MAT_CLASS_TO_MAP_KIND: Partial<Record<RcMaterialClass, RcMapKind>> = {
+  wall: 'wall',
+  paint: 'wall',
+  wood: 'wood',
+  brick: 'brick',
+  tile: 'tile',
+  concrete: 'concrete',
+  asphalt: 'asphalt',
+  grass: 'grass',
+  foliage: 'foliage',
+  metal: 'metal',
+  steel: 'metal',
+  chrome: 'metal',
+  brass: 'metal',
+  paintMetal: 'paintMetal',
+  plastic: 'plastic',
+  fabric: 'fabric',
+  ceramic: 'ceramic',
+  paper: 'paper',
+};
 
 function detectSoftwareGl(): boolean {
   try {
@@ -117,16 +161,37 @@ function captureBaseState(root: THREE.Object3D) {
         (m instanceof THREE.MeshStandardMaterial || m instanceof THREE.MeshPhysicalMaterial) &&
         !obj.userData.baseMatCaptured
       ) {
+        // Clone shared materials per-mesh so editing one object NEVER mutates neighboring objects!
+        const uniqueMat = m.clone();
+        uniqueMat.userData.clonedForEdit = true;
+        obj.material = uniqueMat;
+
         obj.userData.baseMatCaptured = true;
-        obj.userData.origColor = `#${m.color.getHexString()}`;
-        obj.userData.origRoughness = m.roughness;
-        obj.userData.origMetalness = m.metalness;
+        obj.userData.origColor = `#${uniqueMat.color.getHexString()}`;
+        obj.userData.origRoughness = uniqueMat.roughness;
+        obj.userData.origMetalness = uniqueMat.metalness;
         obj.userData.origClearcoat =
-          m instanceof THREE.MeshPhysicalMaterial ? m.clearcoat : 0;
-        obj.userData.origTransparent = m.transparent;
-        obj.userData.origOpacity = m.opacity;
-        obj.userData.origDepthWrite = m.depthWrite;
-        obj.userData.isEmissiveSign = Boolean(m.emissiveMap) || m.emissiveIntensity > 0.7;
+          uniqueMat instanceof THREE.MeshPhysicalMaterial ? uniqueMat.clearcoat : 0;
+        obj.userData.origClearcoatRoughness =
+          uniqueMat instanceof THREE.MeshPhysicalMaterial ? uniqueMat.clearcoatRoughness : 0.2;
+        obj.userData.origBumpScale = uniqueMat.bumpScale;
+        obj.userData.origNormalScale = uniqueMat.normalScale?.x ?? 0.6;
+        obj.userData.origAoIntensity = uniqueMat.aoMapIntensity ?? 0.62;
+        obj.userData.origEnvMapIntensity = uniqueMat.envMapIntensity ?? 0.6;
+        obj.userData.origEmissiveColor = `#${uniqueMat.emissive.getHexString()}`;
+        obj.userData.origEmissiveIntensity = uniqueMat.emissiveIntensity;
+        obj.userData.origTransparent = uniqueMat.transparent;
+        obj.userData.origOpacity = uniqueMat.opacity;
+        obj.userData.origTransmission =
+          uniqueMat instanceof THREE.MeshPhysicalMaterial ? uniqueMat.transmission : 0;
+        obj.userData.origDepthWrite = uniqueMat.depthWrite;
+        obj.userData.origMap = uniqueMat.map;
+        obj.userData.origNormalMap = uniqueMat.normalMap;
+        obj.userData.origRoughnessMap = uniqueMat.roughnessMap;
+        obj.userData.origBumpMap = uniqueMat.bumpMap;
+        obj.userData.origAoMap = uniqueMat.aoMap;
+        obj.userData.isEmissiveSign =
+          Boolean(uniqueMat.emissiveMap) || uniqueMat.emissiveIntensity > 0.7;
       }
     }
   });
@@ -135,6 +200,8 @@ function captureBaseState(root: THREE.Object3D) {
 function applyEnvironmentOverrides(
   envGroup: THREE.Group,
   edits: SceneEdits,
+  activeDragObject: THREE.Object3D | null,
+  onTextureReady: () => void,
 ) {
   const overrides = edits.objects ?? {};
   envGroup.traverse((obj) => {
@@ -142,27 +209,30 @@ function applyEnvironmentOverrides(
     if (!id) return;
     const ov = overrides[id];
 
-    // Restore base transform first so edits never compound
-    const bp = (obj.userData.basePos as [number, number, number]) ?? [0, 0, 0];
-    const br = (obj.userData.baseRot as [number, number, number]) ?? [0, 0, 0];
-    const bs = (obj.userData.baseScale as [number, number, number]) ?? [1, 1, 1];
-    if (ov?.transform) {
-      obj.position.set(...ov.transform.pos);
-      obj.rotation.set(...ov.transform.rot);
-      obj.scale.set(...ov.transform.scale);
-    } else {
-      obj.position.set(...bp);
-      obj.rotation.set(...br);
-      obj.scale.set(...bs);
+    // Never overwrite live gizmo transform while the user is actively dragging this object
+    if (obj !== activeDragObject) {
+      const bp = (obj.userData.basePos as [number, number, number]) ?? [0, 0, 0];
+      const br = (obj.userData.baseRot as [number, number, number]) ?? [0, 0, 0];
+      const bs = (obj.userData.baseScale as [number, number, number]) ?? [1, 1, 1];
+      if (ov?.transform) {
+        obj.position.set(ov.transform.pos[0], ov.transform.pos[1], ov.transform.pos[2]);
+        obj.rotation.set(ov.transform.rot[0], ov.transform.rot[1], ov.transform.rot[2]);
+        obj.scale.set(ov.transform.scale[0], ov.transform.scale[1], ov.transform.scale[2]);
+      } else {
+        obj.position.set(bp[0], bp[1], bp[2]);
+        obj.rotation.set(br[0], br[1], br[2]);
+        obj.scale.set(bs[0], bs[1], bs[2]);
+      }
     }
 
     obj.visible = ov?.visible !== undefined ? ov.visible : true;
 
-    // Apply color & materialClass overrides to child meshes
     const matPreset = ov?.materialClass ? RC_MAT[ov.materialClass] : null;
+    const procKind = ov?.materialClass ? MAT_CLASS_TO_MAP_KIND[ov.materialClass] : undefined;
+    const procMaps = procKind ? rcMaps(procKind, 1, 4) : null;
+
     obj.traverse((child) => {
       if (!(child instanceof THREE.Mesh)) return;
-      // Don't bleed edits into nested editable children that have their own ID
       if (child !== obj && typeof child.userData?.editableId === 'string') return;
       const m = child.material;
       if (
@@ -171,48 +241,139 @@ function applyEnvironmentOverrides(
       ) {
         return;
       }
-      if (child.userData.isEmissiveSign && !ov?.color) return;
-
-      if (ov?.color) {
-        m.color.set(ov.color);
-      } else if (typeof child.userData.origColor === 'string') {
-        m.color.set(child.userData.origColor);
+      if (child.userData.isEmissiveSign && !ov?.color && !ov?.emissiveColor && ov?.emissiveIntensity === undefined) {
+        return;
       }
 
-      if (matPreset) {
-        m.roughness = matPreset.roughness ?? 0.8;
-        m.metalness = matPreset.metalness ?? 0.0;
-        if (m instanceof THREE.MeshPhysicalMaterial) {
-          m.clearcoat = matPreset.clearcoat ?? 0;
+      // Base color + optional tint multiplier
+      const baseHex = ov?.color ?? (child.userData.origColor as string) ?? '#ffffff';
+      m.color.set(baseHex);
+      if (ov?.tint) {
+        m.color.multiply(new THREE.Color(ov.tint));
+      }
+
+      // Material class maps or restored original maps + custom uploaded texture overrides
+      let nextMap: THREE.Texture | null = (child.userData.origMap as THREE.Texture | null) ?? null;
+      let nextNormal: THREE.Texture | null = (child.userData.origNormalMap as THREE.Texture | null) ?? null;
+      let nextRough: THREE.Texture | null = (child.userData.origRoughnessMap as THREE.Texture | null) ?? null;
+      let nextBump: THREE.Texture | null = (child.userData.origBumpMap as THREE.Texture | null) ?? null;
+      let nextAo: THREE.Texture | null = (child.userData.origAoMap as THREE.Texture | null) ?? null;
+
+      if (procMaps) {
+        if (!child.userData.isEmissiveSign && !(nextMap instanceof THREE.CanvasTexture && !nextMap.userData?.cachedRcMap)) {
+          nextMap = procMaps.map;
         }
-        if (ov?.materialClass === 'glass') {
-          m.transparent = true;
-          m.opacity = 0.28;
-          m.depthWrite = false;
-        } else if (typeof child.userData.origTransparent === 'boolean') {
-          m.transparent = child.userData.origTransparent;
-          m.opacity = child.userData.origOpacity ?? 1;
-          m.depthWrite = child.userData.origDepthWrite ?? true;
+        nextNormal = procMaps.normalMap;
+        nextRough = procMaps.roughnessMap;
+        nextBump = procMaps.bumpMap;
+        nextAo = procMaps.aoMap;
+      }
+
+      if (ov?.customMaps?.map) {
+        nextMap = loadCustomTextureFromDataUrl(ov.customMaps.map, true, onTextureReady);
+      }
+      if (ov?.customMaps?.normalMap) {
+        nextNormal = loadCustomTextureFromDataUrl(ov.customMaps.normalMap, false, onTextureReady);
+      }
+      if (ov?.customMaps?.roughnessMap) {
+        nextRough = loadCustomTextureFromDataUrl(ov.customMaps.roughnessMap, false, onTextureReady);
+      }
+      if (ov?.customMaps?.bumpMap) {
+        nextBump = loadCustomTextureFromDataUrl(ov.customMaps.bumpMap, false, onTextureReady);
+      }
+
+      m.map = nextMap;
+      m.normalMap = nextNormal;
+      m.roughnessMap = nextRough;
+      m.bumpMap = nextBump;
+      m.aoMap = nextAo;
+
+      // UV Tiling Repeat X / Y
+      const rx = ov?.uvRepeat?.[0] ?? 1;
+      const ry = ov?.uvRepeat?.[1] ?? 1;
+      for (const tex of [m.map, m.normalMap, m.roughnessMap, m.bumpMap, m.aoMap]) {
+        if (tex && !tex.userData?.cachedRcMap) {
+          tex.wrapS = THREE.RepeatWrapping;
+          tex.wrapT = THREE.RepeatWrapping;
+          tex.repeat.set(rx, ry);
+        } else if (tex && (rx !== 1 || ry !== 1)) {
+          // Clone repeat safely only when non-default tiling is set on a cached texture
+          tex.repeat.set(rx, ry);
         }
+      }
+
+      // Scalar PBR sliders (override materialClass preset, falling back to original)
+      const baseRough = matPreset?.roughness ?? (child.userData.origRoughness as number) ?? 0.7;
+      const baseMetal = matPreset?.metalness ?? (child.userData.origMetalness as number) ?? 0;
+      const baseCoat = matPreset?.clearcoat ?? (child.userData.origClearcoat as number) ?? 0;
+      const baseCoatRough =
+        matPreset?.clearcoatRoughness ?? (child.userData.origClearcoatRoughness as number) ?? 0.25;
+      const baseEnv = matPreset?.envMapIntensity ?? (child.userData.origEnvMapIntensity as number) ?? 0.6;
+
+      m.roughness = ov?.roughness !== undefined ? ov.roughness : baseRough;
+      m.metalness = ov?.metalness !== undefined ? ov.metalness : baseMetal;
+      m.bumpScale =
+        ov?.bumpScale !== undefined
+          ? ov.bumpScale * 0.025
+          : ((child.userData.origBumpScale as number) ?? 0.006);
+      const ns =
+        ov?.normalScale !== undefined
+          ? ov.normalScale
+          : ((child.userData.origNormalScale as number) ?? 0.6);
+      if (m.normalScale) m.normalScale.set(ns, ns);
+      m.aoMapIntensity =
+        ov?.aoIntensity !== undefined
+          ? ov.aoIntensity
+          : ((child.userData.origAoIntensity as number) ?? 0.62);
+      m.envMapIntensity = ov?.envMapIntensity !== undefined ? ov.envMapIntensity : baseEnv;
+
+      if (m instanceof THREE.MeshPhysicalMaterial) {
+        m.clearcoat = ov?.clearcoat !== undefined ? ov.clearcoat : baseCoat;
+        m.clearcoatRoughness =
+          ov?.clearcoatRoughness !== undefined ? ov.clearcoatRoughness : baseCoatRough;
+        m.transmission =
+          ov?.transmission !== undefined
+            ? ov.transmission
+            : ((child.userData.origTransmission as number) ?? 0);
+      }
+
+      // Emissive color & intensity
+      if (ov?.emissiveColor) {
+        m.emissive.set(ov.emissiveColor);
+      } else if (ov?.materialClass === 'emissive' && matPreset?.emissive) {
+        m.emissive.set(matPreset.emissive as THREE.Color);
+      } else if (typeof child.userData.origEmissiveColor === 'string') {
+        m.emissive.set(child.userData.origEmissiveColor);
+      }
+
+      if (ov?.emissiveIntensity !== undefined) {
+        m.emissiveIntensity = ov.emissiveIntensity;
+      } else if (ov?.materialClass === 'emissive') {
+        m.emissiveIntensity = matPreset?.emissiveIntensity ?? 0.9;
+      } else if (typeof child.userData.origEmissiveIntensity === 'number') {
+        m.emissiveIntensity = child.userData.origEmissiveIntensity;
+      }
+
+      // Opacity / Glass transparency
+      const desiredOpacity =
+        ov?.opacity !== undefined
+          ? ov.opacity
+          : ov?.materialClass === 'glass'
+            ? 0.28
+            : ((child.userData.origOpacity as number) ?? 1);
+      if (desiredOpacity < 0.99 || ov?.materialClass === 'glass') {
+        m.transparent = true;
+        m.opacity = desiredOpacity;
+        m.depthWrite = desiredOpacity > 0.85;
       } else {
-        if (typeof child.userData.origRoughness === 'number') {
-          m.roughness = child.userData.origRoughness;
-        }
-        if (typeof child.userData.origMetalness === 'number') {
-          m.metalness = child.userData.origMetalness;
-        }
-        if (
-          m instanceof THREE.MeshPhysicalMaterial &&
-          typeof child.userData.origClearcoat === 'number'
-        ) {
-          m.clearcoat = child.userData.origClearcoat;
-        }
-        if (typeof child.userData.origTransparent === 'boolean') {
-          m.transparent = child.userData.origTransparent;
-          m.opacity = child.userData.origOpacity ?? 1;
-          m.depthWrite = child.userData.origDepthWrite ?? true;
-        }
+        m.transparent = Boolean(child.userData.origTransparent);
+        m.opacity = desiredOpacity;
+        m.depthWrite =
+          typeof child.userData.origDepthWrite === 'boolean'
+            ? child.userData.origDepthWrite
+            : true;
       }
+
       m.needsUpdate = true;
     });
   });
@@ -234,16 +395,25 @@ export const StageViewport: React.FC<StageViewportProps> = ({
   onChangeViewMode,
   gizmoMode,
   snapEnabled,
+  gridMoveSnap,
+  gridRotSnapDeg,
+  showLightingMeter,
+  onToggleLightingMeter,
+  showCaptions,
+  onToggleCaptions,
   selectedObjectId,
   onSelectObject,
   sceneEdits,
   onTransformObject,
+  onUpdateShotOverride,
   onObjectsChange,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [followShotCam, setFollowShotCam] = useState(true);
   const [webglError, setWebglError] = useState<string | null>(null);
+  const [lightingMeter, setLightingMeter] = useState<LightingMeterReading | null>(null);
+  const [showShotCamMenu, setShowShotCamMenu] = useState(false);
 
   const rt = frame / Math.max(1, timeline.fps);
   const shot = useMemo(() => getShotAtFrame(timeline, frame), [timeline, frame]);
@@ -262,14 +432,48 @@ export const StageViewport: React.FC<StageViewportProps> = ({
     () => getCaptionAtFrame(timeline, frame),
     [timeline, frame],
   );
+
+  // Active word index inside the caption line for Rick's Clips bold word-pop animation
+  const activeWordText = useMemo(() => {
+    const found = timeline.words.find((w) => rt >= w[1] && rt <= w[2] + 0.08);
+    return found ? found[0] : '';
+  }, [timeline.words, rt]);
+
   const tod = useMemo(() => getTodAtSeconds(look, rt), [look, rt]);
+  const isTokyo = useMemo(
+    () => kits.includes('tokyo_alley') || kits.includes('pachinko_hall'),
+    [kits],
+  );
+
+  // Active lighting config: user's saved sceneEdits.lighting or calibrated Rick's Clips default
+  const effectiveLighting = useMemo<SceneLightingConfig>(() => {
+    if (sceneEdits.lighting) return sceneEdits.lighting;
+    const lc = getLightingColors(tod, lightTier, kits, shot.name);
+    const presetId = defaultPresetForTod(tod, isTokyo);
+    const practicals = (lc.practicals ?? []).map((p, idx) => ({
+      id: `practical_${idx}`,
+      name:
+        idx === 0
+          ? 'Exchange Window Glow'
+          : idx === 1
+            ? 'Alley Neon Accent'
+            : `Scene Practical ${idx + 1}`,
+      enabled: true,
+      pos: [...p.position] as [number, number, number],
+      color: p.color,
+      intensity: Math.min(2.2, p.intensity * 0.72), // calibrated, never blown-out hotspot
+      distance: p.distance,
+    }));
+    return createLightingConfig(presetId, practicals);
+  }, [sceneEdits.lighting, tod, lightTier, kits, shot.name, isTokyo]);
+
+  const activeShotOverride = sceneEdits.shotOverrides?.[shot.name];
 
   const rawStaged = useMemo(
     () => parseStageSource(stageCode, shot.name, shot.localFrame),
     [stageCode, shot.name, shot.localFrame],
   );
 
-  // Merge per-character sceneEdits onto current staged cast
   const staged = useMemo(() => {
     const people = rawStaged.people.map((p) =>
       applyCharacterOverride(p, sceneEdits.objects[`char:${p.who}`]),
@@ -277,11 +481,13 @@ export const StageViewport: React.FC<StageViewportProps> = ({
     return { ...rawStaged, people };
   }, [rawStaged, sceneEdits]);
 
-  // Helper to evaluate character positions at any frame inside the active shot
   const getPeopleAtFrame = useMemo(() => {
     const cache = new Map<number, typeof staged.people>();
     return (f: number) => {
-      const clamped = Math.max(shotBounds.startFrame, Math.min(shotBounds.endFrame, Math.round(f)));
+      const clamped = Math.max(
+        shotBounds.startFrame,
+        Math.min(shotBounds.endFrame, Math.round(f)),
+      );
       const cached = cache.get(clamped);
       if (cached) return cached;
       const localF = Math.max(0, clamped - shotBounds.startFrame);
@@ -294,7 +500,6 @@ export const StageViewport: React.FC<StageViewportProps> = ({
     };
   }, [stageCode, shot.name, shotBounds.startFrame, shotBounds.endFrame, sceneEdits]);
 
-  // Multi-frame smoothed camera solver (quintic easing + shortest-arc orbit + +/-5f filter)
   const solvedCam = useMemo(
     () =>
       solveSmoothedStageCamera({
@@ -306,11 +511,21 @@ export const StageViewport: React.FC<StageViewportProps> = ({
         shotEndFrame: shotBounds.endFrame,
         getPeopleAtFrame,
         radiusFrames: 5,
+        shotOverride: activeShotOverride,
       }),
-    [takes, frame, timeline.fps, shot.name, shotBounds.startFrame, shotBounds.endFrame, getPeopleAtFrame],
+    [
+      takes,
+      frame,
+      timeline.fps,
+      shot.name,
+      shotBounds.startFrame,
+      shotBounds.endFrame,
+      getPeopleAtFrame,
+      activeShotOverride,
+    ],
   );
 
-  // Per-character +/-4-frame smoothed velocity + cumulative world walkDist for zero-sliding footsteps
+  // Per-character +/-4-frame smoothed velocity + cumulative arc-length walkDist
   const charKinematics = useMemo(() => {
     const map = new Map<string, { vel: THREE.Vector3 | null; walkDist: number }>();
     for (const person of staged.people) {
@@ -320,7 +535,6 @@ export const StageViewport: React.FC<StageViewportProps> = ({
         continue;
       }
 
-      // 1. +/-4-frame triangular smoothed velocity (prevents front/side flicker around turns)
       let vx = 0;
       let vy = 0;
       let vz = 0;
@@ -341,7 +555,6 @@ export const StageViewport: React.FC<StageViewportProps> = ({
       }
       const vel = wSum > 0 ? new THREE.Vector3(vx / wSum, vy / wSum, vz / wSum) : null;
 
-      // 2. Cumulative arc-length walked from shotStartFrame to current frame
       let walkDist = 0;
       const startF = shotBounds.startFrame;
       const clampedF = Math.max(startF, Math.min(shotBounds.endFrame, frame));
@@ -361,7 +574,7 @@ export const StageViewport: React.FC<StageViewportProps> = ({
     return map;
   }, [staged.people, sceneEdits, shotBounds.startFrame, shotBounds.endFrame, frame, getPeopleAtFrame]);
 
-  // Smooth 8-frame action cross-fade tracker when a character switches action/expression
+  // Smooth 8-frame action cross-fade tracker
   const [blendTick, setBlendTick] = useState(0);
   const actionBlendRef = useRef<
     Map<
@@ -379,7 +592,7 @@ export const StageViewport: React.FC<StageViewportProps> = ({
   useEffect(() => {
     const now = performance.now();
     let anyActive = false;
-    const DURATION_MS = (8 / Math.max(1, timeline.fps)) * 1000; // 8 frames smooth cross-fade
+    const DURATION_MS = (8 / Math.max(1, timeline.fps)) * 1000;
 
     for (const p of staged.people) {
       const existing = actionBlendRef.current.get(p.who);
@@ -425,7 +638,6 @@ export const StageViewport: React.FC<StageViewportProps> = ({
     return () => window.cancelAnimationFrame(raf);
   }, [staged.people, timeline.fps]);
 
-  // Effective orbit state: true in Set Overview OR when Free Cam is toggled during playback/preview
   const isFreeOrbit = viewMode === 'overview' || !followShotCam;
 
   const stateRef = useRef({
@@ -437,11 +649,15 @@ export const StageViewport: React.FC<StageViewportProps> = ({
     kits,
     tod,
     lightTier,
+    effectiveLighting,
     viewMode,
     isFreeOrbit,
     shotName: shot.name,
     gizmoMode,
     snapEnabled,
+    gridMoveSnap,
+    gridRotSnapDeg,
+    showLightingMeter,
     selectedObjectId,
     sceneEdits,
     onSelectObject,
@@ -457,11 +673,15 @@ export const StageViewport: React.FC<StageViewportProps> = ({
     kits,
     tod,
     lightTier,
+    effectiveLighting,
     viewMode,
     isFreeOrbit,
     shotName: shot.name,
     gizmoMode,
     snapEnabled,
+    gridMoveSnap,
+    gridRotSnapDeg,
+    showLightingMeter,
     selectedObjectId,
     sceneEdits,
     onSelectObject,
@@ -493,7 +713,7 @@ export const StageViewport: React.FC<StageViewportProps> = ({
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 1.04;
     renderer.setPixelRatio(
       isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2),
     );
@@ -524,9 +744,10 @@ export const StageViewport: React.FC<StageViewportProps> = ({
     selectionBox.visible = false;
     scene.add(selectionBox);
 
-    // PBR Lighting Rig: Hemisphere + 2048x2048 texel-snapped directional sun + soft rim
-    const hemiLight = new THREE.HemisphereLight('#d9f0ff', '#5d7c7a', 1.0);
-    const keyLight = new THREE.DirectionalLight('#fff2d6', 2.0);
+    // Calibrated Lighting Rig: Hemisphere + Ambient Fill + 2048x2048 Directional Sun + Soft Rim
+    const hemiLight = new THREE.HemisphereLight('#c2d8f0', '#4a3a58', 0.96);
+    const ambientLight = new THREE.AmbientLight('#8a8ea8', 0.28);
+    const keyLight = new THREE.DirectionalLight('#d6d6d9', 1.32);
     keyLight.castShadow = !isSoftwareGl;
     keyLight.shadow.mapSize.set(2048, 2048);
     keyLight.shadow.camera.left = -16;
@@ -537,35 +758,37 @@ export const StageViewport: React.FC<StageViewportProps> = ({
     keyLight.shadow.camera.far = 64;
     keyLight.shadow.bias = -0.0004;
     keyLight.shadow.normalBias = 0.02;
-    keyLight.shadow.radius = 4;
+    keyLight.shadow.radius = 6;
     scene.add(keyLight.target);
 
-    const rimLight = new THREE.DirectionalLight('#a6c8f5', 0.65);
+    const rimLight = new THREE.DirectionalLight('#9ab2e0', 0.38);
     rimLight.position.set(-10, 8, -12);
-    scene.add(hemiLight, keyLight, rimLight);
+    scene.add(hemiLight, ambientLight, keyLight, rimLight);
 
-    // Practical PointLight pool (5 reusable lights for glowing windows & neon signs)
+    // Practical PointLight pool (up to 6 individually controllable lights)
     const practicalPool: THREE.PointLight[] = [];
-    for (let i = 0; i < 5; i++) {
-      const pl = new THREE.PointLight('#ffba52', 0, 12, 1.6);
+    for (let i = 0; i < 6; i++) {
+      const pl = new THREE.PointLight('#ffba52', 0, 10, 1.8);
       scene.add(pl);
       practicalPool.push(pl);
     }
 
-    // Hardware-GPU post-processing: calibrated subtle bloom (threshold 0.97) + RC_GRADE_SHADER
+    // Hardware-GPU post-processing: calibrated subtle bloom (threshold >= 0.96) + RC_GRADE_SHADER
     let composer: EffectComposer | null = null;
     let bloomPass: UnrealBloomPass | null = null;
+    let gradePass: ShaderPass | null = null;
     if (!isSoftwareGl) {
       composer = new EffectComposer(renderer);
       composer.addPass(new RenderPass(scene, camera));
       bloomPass = new UnrealBloomPass(
         new THREE.Vector2(540, 960),
-        0.35,
-        0.55,
+        0.38,
+        0.48,
         0.97,
       );
       composer.addPass(bloomPass);
-      composer.addPass(new ShaderPass(RC_GRADE_SHADER));
+      gradePass = new ShaderPass(RC_GRADE_SHADER);
+      composer.addPass(gradePass);
       composer.addPass(new OutputPass());
     }
 
@@ -578,15 +801,37 @@ export const StageViewport: React.FC<StageViewportProps> = ({
     const raycaster = new THREE.Raycaster();
     raycaster.layers.enable(NOINK);
 
+    // Offscreen 64x64 sampler canvas for Rick's Clips Lighting Meter HUD (zero 60Hz stalls)
+    const meterCanvas = document.createElement('canvas');
+    meterCanvas.width = 64;
+    meterCanvas.height = 64;
+    const meterCtx = meterCanvas.getContext('2d', { willReadFrequently: true });
+    let lastMeterSampleMs = 0;
+
     let lastEnvSig = '';
     let frameId = 0;
     let renderBusy = false;
     let renderDirty = false;
     let disposed = false;
     let isDraggingGizmo = false;
+    let justDraggedUntilMs = 0;
     let pointerDownPos = { x: 0, y: 0 };
 
     const editableMap = new Map<string, THREE.Object3D>();
+
+    const sampleLightingMeter = () => {
+      if (!stateRef.current.showLightingMeter || !meterCtx || disposed) return;
+      const now = performance.now();
+      if (now - lastMeterSampleMs < 380) return;
+      lastMeterSampleMs = now;
+      try {
+        meterCtx.drawImage(renderer.domElement, 0, 0, 64, 64);
+        const img = meterCtx.getImageData(0, 0, 64, 64);
+        setLightingMeter(evaluateLightingMeter(img.data, 64, 64));
+      } catch {
+        // ignore readback errors on lost context
+      }
+    };
 
     const rebuildEditableIndex = () => {
       editableMap.clear();
@@ -607,6 +852,30 @@ export const StageViewport: React.FC<StageViewportProps> = ({
           const person = who
             ? s.staged.people.find((p) => p.who === who)
             : undefined;
+
+          // Read representative PBR defaults from first child mesh for clean UI slider initialization
+          let firstColor = ov?.color;
+          let firstRough = ov?.roughness;
+          let firstMetal = ov?.metalness;
+          let firstCoat = ov?.clearcoat;
+          obj.traverse((ch) => {
+            if (firstColor && firstRough !== undefined) return;
+            if (ch instanceof THREE.Mesh && ch.userData.baseMatCaptured) {
+              if (!firstColor && typeof ch.userData.origColor === 'string') {
+                firstColor = ch.userData.origColor;
+              }
+              if (firstRough === undefined && typeof ch.userData.origRoughness === 'number') {
+                firstRough = ch.userData.origRoughness;
+              }
+              if (firstMetal === undefined && typeof ch.userData.origMetalness === 'number') {
+                firstMetal = ch.userData.origMetalness;
+              }
+              if (firstCoat === undefined && typeof ch.userData.origClearcoat === 'number') {
+                firstCoat = ch.userData.origClearcoat;
+              }
+            }
+          });
+
           list.push({
             id,
             name: String(obj.userData.editableName || id),
@@ -621,7 +890,24 @@ export const StageViewport: React.FC<StageViewportProps> = ({
             act: person?.act,
             expr: person?.expr,
             look: person?.look,
-            color: ov?.color,
+            flush: person?.flush,
+            sweat: person?.sweat,
+            steam: person?.steam,
+            color: firstColor,
+            tint: ov?.tint,
+            roughness: firstRough,
+            metalness: firstMetal,
+            clearcoat: firstCoat,
+            clearcoatRoughness: ov?.clearcoatRoughness,
+            bumpScale: ov?.bumpScale,
+            normalScale: ov?.normalScale,
+            aoIntensity: ov?.aoIntensity,
+            envMapIntensity: ov?.envMapIntensity,
+            emissiveColor: ov?.emissiveColor,
+            emissiveIntensity: ov?.emissiveIntensity,
+            opacity: ov?.opacity,
+            transmission: ov?.transmission,
+            uvRepeat: ov?.uvRepeat,
             visible: obj.visible,
           });
         });
@@ -639,11 +925,11 @@ export const StageViewport: React.FC<StageViewportProps> = ({
         : null;
       if (target && target.parent) {
         transformControls.setMode(s.gizmoMode);
-        transformControls.setTranslationSnap(s.snapEnabled ? 0.1 : null);
+        transformControls.setTranslationSnap(s.snapEnabled ? s.gridMoveSnap : null);
         transformControls.setRotationSnap(
-          s.snapEnabled ? THREE.MathUtils.degToRad(15) : null,
+          s.snapEnabled ? THREE.MathUtils.degToRad(s.gridRotSnapDeg) : null,
         );
-        transformControls.setScaleSnap(s.snapEnabled ? 0.1 : null);
+        transformControls.setScaleSnap(s.snapEnabled ? 0.05 : null);
         if (transformControls.object !== target) {
           transformControls.attach(target);
         }
@@ -666,10 +952,7 @@ export const StageViewport: React.FC<StageViewportProps> = ({
       requestRender();
     };
     renderer.domElement.addEventListener('webglcontextlost', onContextLost);
-    renderer.domElement.addEventListener(
-      'webglcontextrestored',
-      onContextRestored,
-    );
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
 
     const resize = () => {
       if (!container || disposed) return;
@@ -727,6 +1010,7 @@ export const StageViewport: React.FC<StageViewportProps> = ({
         } else {
           renderer.render(scene, camera);
         }
+        sampleLightingMeter();
         const done = () => {
           renderBusy = false;
           if (renderDirty && !disposed) requestRender();
@@ -751,22 +1035,21 @@ export const StageViewport: React.FC<StageViewportProps> = ({
     const syncScene = () => {
       if (disposed) return;
       const s = stateRef.current;
+      const L = s.effectiveLighting;
 
-      // 1. Lighting, PMREM Sky Env, Texel-Snapped Sun, Practicals
-      const lc = getLightingColors(s.tod, s.lightTier, s.kits, s.shotName);
+      // 1. Rick's Clips Calibrated Lighting Rig, Sky Environment, Sun, Practicals & Post Grade
       const isInterior =
         s.shotName.includes('parlor') ||
         s.shotName.includes('prize') ||
         s.shotName.includes('counter');
-      const isTokyo =
-        s.kits.includes('tokyo_alley') || s.kits.includes('pachinko_hall');
-      const desiredSky: SkyEnvMode = isInterior
-        ? 'interior'
-        : isTokyo || s.tod === 'workshop'
+      const desiredSky: SkyEnvMode =
+        L.presetId === 'night_dark' || L.presetId === 'evening_dusk'
           ? 'night'
-          : s.tod === 'golden'
+          : L.presetId === 'golden_sunset'
             ? 'golden'
-            : 'day';
+            : isInterior
+              ? 'interior'
+              : 'day';
 
       if (desiredSky !== currentSkyMode) {
         currentSkyMode = desiredSky;
@@ -775,54 +1058,82 @@ export const StageViewport: React.FC<StageViewportProps> = ({
         currentEnvTex?.dispose();
         currentEnvTex = nextEnv;
       }
+      if ('environmentIntensity' in scene) {
+        (scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity =
+          L.envIntensity;
+      }
 
-      scene.background = new THREE.Color(lc.bg);
-      scene.fog = new THREE.Fog(lc.fog, 16, 78);
-      hemiLight.color.set(lc.sky);
-      hemiLight.groundColor.set(lc.ground);
-      hemiLight.intensity = lc.hemiI;
-      keyLight.color.set(lc.sun);
-      keyLight.intensity = lc.sunI;
+      scene.background = new THREE.Color(L.fogColor);
+      scene.fog = new THREE.Fog(L.fogColor, L.fogNear, Math.max(L.fogNear + 4, L.fogFar));
 
-      // Texel-snapped shadow frustum centered around active target
+      hemiLight.color.set(L.skyColor);
+      hemiLight.groundColor.set(L.groundColor);
+      hemiLight.intensity = L.hemiIntensity;
+      ambientLight.color.set(L.groundColor);
+      ambientLight.intensity = L.ambientIntensity;
+
+      keyLight.color.set(L.sunColor);
+      keyLight.intensity = L.sunIntensity;
+      keyLight.shadow.radius = L.shadowRadius;
+      keyLight.shadow.bias = L.shadowBias;
+      if ('intensity' in keyLight.shadow) {
+        (keyLight.shadow as THREE.DirectionalLightShadow & { intensity: number }).intensity =
+          L.shadowStrength;
+      }
+
+      const [sunDx, sunDy, sunDz] = sunSphericalToCartesian(
+        L.sunAzimuth,
+        L.sunElevation,
+        18,
+      );
       const focus = s.solvedCam.target;
       const texelSize = 32 / 2048;
       const sx = Math.round(focus.x / texelSize) * texelSize;
       const sz = Math.round(focus.z / texelSize) * texelSize;
       keyLight.target.position.set(sx, 0, sz);
-      keyLight.position.set(
-        sx + lc.sunPos[0],
-        lc.sunPos[1],
-        sz + lc.sunPos[2],
-      );
+      keyLight.position.set(sx + sunDx, sunDy, sz + sunDz);
       keyLight.target.updateMatrixWorld();
 
-      rimLight.color.set(lc.rim);
-      rimLight.intensity = lc.rimI;
-      renderer.toneMappingExposure = lc.exposure;
+      rimLight.color.set(L.skyColor);
+      rimLight.intensity = Math.max(0.2, L.hemiIntensity * 0.42);
+      renderer.toneMappingExposure = 1.02;
 
-      const practicals = lc.practicals ?? [];
+      // Practical PointLights from Lighting Config
+      const practicals = L.practicals ?? [];
       for (let i = 0; i < practicalPool.length; i++) {
         const pl = practicalPool[i];
         const spec = practicals[i];
-        if (spec) {
+        if (spec && spec.enabled) {
           pl.color.set(spec.color);
           pl.intensity =
             s.lightTier === 'full' ? spec.intensity : spec.intensity * 0.65;
           pl.distance = spec.distance;
-          pl.position.set(...spec.position);
+          pl.position.set(spec.pos[0], spec.pos[1], spec.pos[2]);
         } else {
           pl.intensity = 0;
         }
       }
 
-      // Per-frame chars_full faceLight ball shader & character global tint
-      setFaceLight(
-        lc.faceTod,
-        lc.nightK,
-        new THREE.Vector3(...lc.sunPos),
+      // Live Bloom & Rick's Clips Color Grade uniforms (zero blown-out bloom, zero crushed black)
+      if (bloomPass) {
+        bloomPass.threshold = L.bloomThreshold;
+        bloomPass.strength = L.bloomStrength;
+        bloomPass.radius = L.bloomRadius;
+      }
+      if (gradePass) {
+        gradePass.uniforms.uShadowTint.value.set(...L.shadowTintRgb);
+        gradePass.uniforms.uWarmHi.value.set(...L.highlightTintRgb);
+        gradePass.uniforms.uVignette.value = L.vignette;
+        gradePass.uniforms.uContrast.value = L.contrast;
+        gradePass.uniforms.uSaturation.value = L.saturation;
+        gradePass.uniforms.uLift.value = L.blackLift;
+      }
+
+      // Update soft-fading Face + Body light shader from live scene lighting config
+      setFaceLightFromConfig(L);
+      setCharTint(
+        new THREE.Color(L.sunColor).lerp(new THREE.Color('#ffffff'), 0.48),
       );
-      setCharTint(new THREE.Color(lc.charTint));
 
       // 2. Rebuild environment only when kits or tod changes
       const envSig = `${s.kits.join(',')}:${s.tod}`;
@@ -839,10 +1150,14 @@ export const StageViewport: React.FC<StageViewportProps> = ({
         envGroup.add(builtEnv);
       }
 
-      // Apply persistent/live sceneEdits onto environment props & architecture
-      applyEnvironmentOverrides(envGroup, s.sceneEdits);
+      applyEnvironmentOverrides(
+        envGroup,
+        s.sceneEdits,
+        isDraggingGizmo ? transformControls.object ?? null : null,
+        requestRender,
+      );
 
-      // 3. Camera placement (before characters so billboarding matches active camera)
+      // 3. Camera placement
       orbitControls.enabled = s.isFreeOrbit && !isDraggingGizmo;
       if (!s.isFreeOrbit) {
         camera.fov = s.solvedCam.fov;
@@ -855,7 +1170,7 @@ export const StageViewport: React.FC<StageViewportProps> = ({
         ? camera.position
         : s.solvedCam.position;
 
-      // 4. Rebuild characters & vehicles for current frame (with per-frame velocity!)
+      // 4. Rebuild characters & vehicles for current frame
       if (
         transformControls.object &&
         transformControls.object.parent === dynamicGroup
@@ -869,7 +1184,7 @@ export const StageViewport: React.FC<StageViewportProps> = ({
       }
 
       for (const car of s.staged.cars) {
-        const carG = builders.buildVintageCar(car, isTokyo);
+        const carG = builders.buildVintageCar(car, s.kits.includes('tokyo_alley'));
         captureBaseState(carG);
         const ov = s.sceneEdits.objects['prop:vehicle'];
         if (ov?.transform) {
@@ -923,19 +1238,23 @@ export const StageViewport: React.FC<StageViewportProps> = ({
       requestRender();
     };
 
-    // TransformControls events
+    // TransformControls events — anti-snap guarded with cooldown so releasing gizmo NEVER triggers a click or snaps into neighbors
     const onDraggingChanged = (event: { value: unknown }) => {
-      isDraggingGizmo = Boolean(event.value);
+      const nextDragging = Boolean(event.value);
+      isDraggingGizmo = nextDragging;
       orbitControls.enabled = stateRef.current.isFreeOrbit && !isDraggingGizmo;
-      if (!isDraggingGizmo && transformControls.object) {
-        const obj = transformControls.object;
-        const id = obj.userData?.editableId as string | undefined;
-        if (id) {
-          stateRef.current.onTransformObject(id, {
-            pos: [round3(obj.position.x), round3(obj.position.y), round3(obj.position.z)],
-            rot: [round3(obj.rotation.x), round3(obj.rotation.y), round3(obj.rotation.z)],
-            scale: [round3(obj.scale.x), round3(obj.scale.y), round3(obj.scale.z)],
-          });
+      if (!nextDragging) {
+        justDraggedUntilMs = performance.now() + 220;
+        if (transformControls.object) {
+          const obj = transformControls.object;
+          const id = obj.userData?.editableId as string | undefined;
+          if (id) {
+            stateRef.current.onTransformObject(id, {
+              pos: [round3(obj.position.x), round3(obj.position.y), round3(obj.position.z)],
+              rot: [round3(obj.rotation.x), round3(obj.rotation.y), round3(obj.rotation.z)],
+              scale: [round3(obj.scale.x), round3(obj.scale.y), round3(obj.scale.z)],
+            });
+          }
         }
       }
       requestRender();
@@ -952,12 +1271,12 @@ export const StageViewport: React.FC<StageViewportProps> = ({
     transformControls.addEventListener('dragging-changed', onDraggingChanged);
     transformControls.addEventListener('change', onGizmoChange);
 
-    // Raycast click selection (only on crisp click, never after orbit drag)
+    // Raycast click selection (blocked during and immediately after gizmo drags)
     const onPointerDown = (e: PointerEvent) => {
       pointerDownPos = { x: e.clientX, y: e.clientY };
     };
     const onPointerUp = (e: PointerEvent) => {
-      if (isDraggingGizmo) return;
+      if (isDraggingGizmo || performance.now() < justDraggedUntilMs) return;
       const dx = e.clientX - pointerDownPos.x;
       const dy = e.clientY - pointerDownPos.y;
       if (Math.hypot(dx, dy) > 5) return;
@@ -968,10 +1287,7 @@ export const StageViewport: React.FC<StageViewportProps> = ({
         -((e.clientY - rect.top) / rect.height) * 2 + 1,
       );
       raycaster.setFromCamera(ndc, camera);
-      const hits = raycaster.intersectObjects(
-        [dynamicGroup, envGroup],
-        true,
-      );
+      const hits = raycaster.intersectObjects([dynamicGroup, envGroup], true);
       for (const hit of hits) {
         const editable = findEditableAncestor(hit.object);
         if (editable && editable.visible) {
@@ -1030,10 +1346,7 @@ export const StageViewport: React.FC<StageViewportProps> = ({
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
-      renderer.domElement.removeEventListener(
-        'webglcontextrestored',
-        onContextRestored,
-      );
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       selectionBox.dispose();
       disposeObject3D(envGroup);
       disposeObject3D(dynamicGroup);
@@ -1044,7 +1357,6 @@ export const StageViewport: React.FC<StageViewportProps> = ({
     };
   }, []);
 
-  // Re-sync 3D scene whenever frame/code/lighting/selection/edits/blends change
   useEffect(() => {
     syncSceneRef.current();
   }, [
@@ -1056,16 +1368,19 @@ export const StageViewport: React.FC<StageViewportProps> = ({
     kits,
     tod,
     lightTier,
+    effectiveLighting,
     viewMode,
     isFreeOrbit,
     shot.name,
     gizmoMode,
     snapEnabled,
+    gridMoveSnap,
+    gridRotSnapDeg,
+    showLightingMeter,
     selectedObjectId,
     sceneEdits,
   ]);
 
-  // Auto-position OrbitControls into an elevated overview when entering Set Overview
   const prevViewModeRef = useRef<ViewportViewMode>(viewMode);
   useEffect(() => {
     if (viewMode === 'overview' && prevViewModeRef.current !== 'overview') {
@@ -1074,7 +1389,6 @@ export const StageViewport: React.FC<StageViewportProps> = ({
     prevViewModeRef.current = viewMode;
   }, [viewMode]);
 
-  // Playback timer synced with optional voiceover audio
   useEffect(() => {
     if (!playing) {
       audioRef.current?.pause();
@@ -1109,20 +1423,44 @@ export const StageViewport: React.FC<StageViewportProps> = ({
     return `${String(mins).padStart(2, '0')}:${rem.toFixed(2).padStart(5, '0')}`;
   };
 
+  const currentTransition: ShotTransitionStyle = activeShotOverride?.transition ?? 'arc';
+  const currentSmoothness = activeShotOverride?.smoothness ?? 0.62;
+  const currentFov = activeShotOverride?.fov ?? Math.round(solvedCam.fov);
+  const currentDof = activeShotOverride?.dof ?? solvedCam.dof;
+
+  const updateCurrentShot = (patch: Partial<ShotCameraOverride>) => {
+    onUpdateShotOverride(shot.name, {
+      transition: currentTransition,
+      smoothness: currentSmoothness,
+      fov: currentFov,
+      dof: currentDof,
+      ...patch,
+    });
+  };
+
+  const captionWords = useMemo(() => (caption ? caption.split(/\s+/) : []), [caption]);
+
   return (
-    <div className="flex h-full w-full flex-col justify-between overflow-hidden bg-[#070A10] px-4 pt-3 pb-3">
+    <div
+      className="flex h-full w-full flex-col justify-between overflow-hidden bg-[#070A10] px-4 pt-3 pb-3"
+      data-tutorial-target="viewport"
+    >
       {voiceAudioUrl && (
         <audio ref={audioRef} src={voiceAudioUrl} preload="auto" />
       )}
 
-      {/* Top Stage Header: View Mode Switch + Unboxed Metadata */}
+      {/* Top Stage Header: View Mode Switch + HUD Toggles + Shot Readout */}
       <div className="flex w-full shrink-0 flex-wrap items-center justify-between gap-2 pb-2 text-xs text-slate-400 tabular-nums">
         <div className="flex items-center gap-2">
-          <div className="flex items-center rounded-md border border-[#232D3F] bg-[#0F141E] p-0.5">
+          <div
+            className="flex items-center rounded-md border border-[#232D3F] bg-[#0F141E] p-0.5"
+            data-tutorial-target="view-toggle"
+          >
             <button
               type="button"
               onClick={() => onChangeViewMode('shot')}
               data-testid="view-mode-shot"
+              title="Preview exact 9:16 vertical camera framing"
               className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                 viewMode === 'shot'
                   ? 'bg-amber-500 text-slate-950 font-semibold'
@@ -1136,6 +1474,7 @@ export const StageViewport: React.FC<StageViewportProps> = ({
               type="button"
               onClick={() => onChangeViewMode('overview')}
               data-testid="view-mode-overview"
+              title="Orbit freely around the full 3D set to position characters and props"
               className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                 viewMode === 'overview'
                   ? 'bg-amber-500 text-slate-950 font-semibold'
@@ -1146,9 +1485,36 @@ export const StageViewport: React.FC<StageViewportProps> = ({
               <span>Set Overview</span>
             </button>
           </div>
-          <span className="hidden sm:inline text-slate-500">
-            Click any object to select &amp; move
-          </span>
+
+          <button
+            type="button"
+            onClick={onToggleLightingMeter}
+            data-testid="toggle-lighting-meter"
+            title="Show live Rick's Clips luminance, bloom halo, and shadow-floor meter"
+            className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+              showLightingMeter
+                ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
+                : 'border-[#232D3F] bg-[#0F141E] text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Gauge className="h-3.5 w-3.5" />
+            <span>Light Meter</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleCaptions}
+            data-testid="toggle-captions"
+            title="Toggle bold outlined word-pop captions preview"
+            className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+              showCaptions
+                ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
+                : 'border-[#232D3F] bg-[#0F141E] text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Subtitles className="h-3.5 w-3.5" />
+            <span>Captions</span>
+          </button>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -1160,11 +1526,13 @@ export const StageViewport: React.FC<StageViewportProps> = ({
             {solvedCam.size} · {solvedCam.fov.toFixed(0)}mm
           </span>
           <span aria-hidden="true">·</span>
-          <span className="capitalize">{tod}</span>
+          <span className="capitalize">
+            {effectiveLighting.presetId.replace('_', ' ')}
+          </span>
         </div>
       </div>
 
-      {/* Main 3D Stage Container (9:16 centered in Shot Cam, Full-Width in Set Overview) */}
+      {/* Main 3D Stage Container */}
       <div className="flex min-h-0 w-full flex-1 items-center justify-center py-1">
         <div
           className={`relative flex h-full items-center justify-center overflow-hidden rounded-lg border border-[#232D3F] bg-[#0B0F17] ${
@@ -1183,6 +1551,56 @@ export const StageViewport: React.FC<StageViewportProps> = ({
             data-testid="three-stage-canvas-host"
           />
 
+          {/* Live Rick's Clips Lighting Meter HUD (opaque solid dark card, zero backdrop-filter) */}
+          {showLightingMeter && lightingMeter && (
+            <div
+              data-testid="lighting-meter-hud"
+              className="pointer-events-none absolute top-2.5 left-2.5 rounded-md border border-[#2A364B] bg-[#0B101A]/95 px-2.5 py-2 text-[11px] text-slate-200 shadow-lg tabular-nums"
+            >
+              <div className="mb-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                Rick&apos;s Clips Light Meter
+              </div>
+              <div className="grid grid-cols-3 gap-2.5">
+                <div>
+                  <div className="text-[10px] text-slate-400">Mean Luma</div>
+                  <div
+                    className={
+                      lightingMeter.lumaStatus === 'good'
+                        ? 'font-mono font-semibold text-emerald-400'
+                        : 'font-mono font-semibold text-amber-400'
+                    }
+                  >
+                    {lightingMeter.meanLuma.toFixed(2)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-slate-400">Halo &gt;0.90</div>
+                  <div
+                    className={
+                      lightingMeter.haloStatus === 'good'
+                        ? 'font-mono font-semibold text-emerald-400'
+                        : 'font-mono font-semibold text-amber-400'
+                    }
+                  >
+                    {lightingMeter.halo90Pct.toFixed(1)}%
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-slate-400">Black &lt;0.05</div>
+                  <div
+                    className={
+                      lightingMeter.blackStatus === 'good'
+                        ? 'font-mono font-semibold text-emerald-400'
+                        : 'font-mono font-semibold text-amber-400'
+                    }
+                  >
+                    {lightingMeter.crushedBlackPct.toFixed(1)}%
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           {webglError && (
             <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#0B0F17]/95 p-6 text-center">
               <p className="text-sm font-medium text-amber-400">{webglError}</p>
@@ -1192,42 +1610,65 @@ export const StageViewport: React.FC<StageViewportProps> = ({
             </div>
           )}
 
-          {/* Subtle cinematic vignette in Shot Cam mode */}
+          {/* Subtle cinematic edge vignette + soft top/bottom lens DOF feel when DOF > 0 */}
           {viewMode === 'shot' && (
             <div
               className="pointer-events-none absolute inset-0"
               style={{
-                background:
-                  'radial-gradient(ellipse at center, rgba(0,0,0,0) 62%, rgba(7,9,18,0.34) 100%)',
+                background: `radial-gradient(ellipse at center, rgba(0,0,0,0) 60%, rgba(10,8,20,${Math.min(
+                  0.45,
+                  0.12 + effectiveLighting.vignette * 0.75,
+                ).toFixed(2)}) 100%)`,
               }}
             />
           )}
 
-          {/* Outlined Captions in Shot Cam mode */}
-          {viewMode === 'shot' && caption && (
+          {/* Bold Outlined Rick's Clips Captions with active-word pop */}
+          {viewMode === 'shot' && showCaptions && caption && (
             <div
               className="pointer-events-none absolute right-0 left-0 px-4 text-center"
               style={{ top: '76%', transform: 'translateY(-50%)' }}
               data-testid="stage-caption"
             >
               <span
-                className="inline-block text-[21px] leading-tight tracking-wide text-white"
+                className="inline-flex flex-wrap items-center justify-center gap-x-1.5 text-[21px] leading-tight tracking-wide text-white"
                 style={{
                   fontFamily: 'var(--font-caption)',
                   WebkitTextStroke: '4px #000000',
                   paintOrder: 'stroke fill',
-                  textShadow: '0 3px 6px rgba(0,0,0,0.85)',
+                  textShadow: '0 3px 6px rgba(0,0,0,0.88)',
                 }}
               >
-                {caption}
+                {captionWords.map((word, idx) => {
+                  const isActive =
+                    activeWordText &&
+                    word.replace(/[^a-z0-9]/gi, '').toLowerCase() ===
+                      activeWordText.replace(/[^a-z0-9]/gi, '').toLowerCase();
+                  return (
+                    <span
+                      key={`${word}-${idx}`}
+                      className="inline-block transition-transform duration-100"
+                      style={
+                        isActive
+                          ? { transform: 'scale(1.12)', color: '#fde047' }
+                          : undefined
+                      }
+                    >
+                      {word}
+                    </span>
+                  );
+                })}
               </span>
             </div>
           )}
         </div>
       </div>
 
-      {/* Step 3: Clean Bottom Playback & Timeline Transport Bar */}
-      <div className="mt-2 w-full shrink-0 rounded-lg border border-[#232D3F] bg-[#131924] px-3.5 py-2.5">
+      {/* Bottom Playback, Shot Markers & Camera Easing / DOF Bar */}
+      <div
+        className="mt-2 w-full shrink-0 rounded-lg border border-[#232D3F] bg-[#131924] px-3.5 py-2.5"
+        data-tutorial-target="timeline"
+      >
         <div className="flex items-center gap-3">
           <button
             type="button"
@@ -1246,6 +1687,7 @@ export const StageViewport: React.FC<StageViewportProps> = ({
             type="button"
             onClick={() => onChangeFrame(0)}
             aria-label="Reset playhead to start"
+            title="Jump back to frame 0"
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#232D3F] bg-[#0B0F17] text-slate-300 transition-colors hover:border-slate-500 hover:text-white"
           >
             <RotateCcw className="h-3.5 w-3.5" />
@@ -1266,7 +1708,7 @@ export const StageViewport: React.FC<StageViewportProps> = ({
           </span>
         </div>
 
-        {/* Shot / Beat Markers + Follow Shot Cam vs Free Cam Toggle */}
+        {/* Shot / Beat Markers + Shot Camera Easing & DOF Toggle + Follow/Free Cam */}
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[#1E2736] pt-2">
           <div className="flex flex-wrap items-center gap-1">
             {timeline.shotOrder.map((name) => {
@@ -1289,34 +1731,132 @@ export const StageViewport: React.FC<StageViewportProps> = ({
             })}
           </div>
 
-          <div className="flex items-center rounded-md border border-[#232D3F] bg-[#0B0F17] p-0.5 text-[11px]">
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => {
-                setFollowShotCam(true);
-                if (viewMode === 'overview') onChangeViewMode('shot');
-              }}
-              className={`rounded px-2 py-0.5 font-medium transition-colors whitespace-nowrap ${
-                followShotCam && viewMode === 'shot'
-                  ? 'bg-[#1D2636] text-white'
-                  : 'text-slate-400 hover:text-slate-200'
+              onClick={() => setShowShotCamMenu((v) => !v)}
+              data-testid="toggle-shot-cam-controls"
+              title="Customize this shot's camera motion style, smoothness, FOV, and background blur (DOF)"
+              className={`flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                showShotCamMenu || activeShotOverride
+                  ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
+                  : 'border-[#232D3F] bg-[#0B0F17] text-slate-400 hover:text-slate-200'
               }`}
             >
-              Follow Shot Cam
+              <SlidersHorizontal className="h-3 w-3" />
+              <span>Shot Motion &amp; DOF</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setFollowShotCam(false)}
-              className={`rounded px-2 py-0.5 font-medium transition-colors whitespace-nowrap ${
-                !followShotCam || viewMode === 'overview'
-                  ? 'bg-[#1D2636] text-white'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              Free Cam
-            </button>
+
+            <div className="flex items-center rounded-md border border-[#232D3F] bg-[#0B0F17] p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => {
+                  setFollowShotCam(true);
+                  if (viewMode === 'overview') onChangeViewMode('shot');
+                }}
+                className={`rounded px-2 py-0.5 font-medium transition-colors whitespace-nowrap ${
+                  followShotCam && viewMode === 'shot'
+                    ? 'bg-[#1D2636] text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Follow Shot Cam
+              </button>
+              <button
+                type="button"
+                onClick={() => setFollowShotCam(false)}
+                className={`rounded px-2 py-0.5 font-medium transition-colors whitespace-nowrap ${
+                  !followShotCam || viewMode === 'overview'
+                    ? 'bg-[#1D2636] text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Free Cam
+              </button>
+            </div>
           </div>
         </div>
+
+        {/* Collapsible Compact Per-Shot Camera Easing & DOF Strip */}
+        {showShotCamMenu && (
+          <div className="mt-2 grid grid-cols-2 gap-2.5 border-t border-[#1E2736] pt-2 text-[11px] sm:grid-cols-4">
+            <label className="space-y-1">
+              <span className="block text-[10px] text-slate-400">
+                Shot Motion Style ({shot.name})
+              </span>
+              <select
+                value={currentTransition}
+                onChange={(e) =>
+                  updateCurrentShot({
+                    transition: e.target.value as ShotTransitionStyle,
+                  })
+                }
+                className="w-full rounded border border-[#232D3F] bg-[#0B0F17] px-2 py-1 text-[11px] text-slate-200"
+              >
+                <option value="arc">Smooth Arc</option>
+                <option value="dolly">Slow Dolly Push</option>
+                <option value="pan">Gentle Pan</option>
+                <option value="whip">Fast Whip Beat</option>
+              </select>
+            </label>
+
+            <label className="space-y-1">
+              <div className="flex justify-between text-[10px] text-slate-400">
+                <span>Ease Smoothness</span>
+                <span className="font-mono text-slate-300">
+                  {Math.round(currentSmoothness * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={currentSmoothness}
+                onChange={(e) =>
+                  updateCurrentShot({ smoothness: Number(e.target.value) })
+                }
+                className="w-full accent-amber-500"
+              />
+            </label>
+
+            <label className="space-y-1">
+              <div className="flex justify-between text-[10px] text-slate-400">
+                <span>Camera Lens (FOV)</span>
+                <span className="font-mono text-slate-300">{currentFov}°</span>
+              </div>
+              <input
+                type="range"
+                min={24}
+                max={68}
+                step={1}
+                value={currentFov}
+                onChange={(e) =>
+                  updateCurrentShot({ fov: Number(e.target.value) })
+                }
+                className="w-full accent-amber-500"
+              />
+            </label>
+
+            <label className="space-y-1">
+              <div className="flex justify-between text-[10px] text-slate-400">
+                <span>Background Blur (DOF)</span>
+                <span className="font-mono text-slate-300">{currentDof}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={currentDof}
+                onChange={(e) =>
+                  updateCurrentShot({ dof: Number(e.target.value) })
+                }
+                className="w-full accent-amber-500"
+              />
+            </label>
+          </div>
+        )}
       </div>
     </div>
   );

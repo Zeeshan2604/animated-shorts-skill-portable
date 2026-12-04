@@ -79,6 +79,8 @@ export interface ParsedPerson {
   turn?: number;
   inCar?: boolean;
   sweat?: boolean;
+  steam?: boolean;
+  flush?: number;
   lantern?: boolean;
   colorOverride?: string;
 }
@@ -108,21 +110,120 @@ export type RcMaterialClass =
   | 'ceramic'
   | 'paper'
   | 'foliage'
-  | 'grass';
+  | 'grass'
+  | 'emissive';
+
+export interface CustomTextureMaps {
+  map?: string; // data URL or local path
+  normalMap?: string;
+  roughnessMap?: string;
+  bumpMap?: string;
+}
 
 export interface SceneObjectOverride {
   transform?: SceneTransform;
   color?: string;
+  tint?: string;
   materialClass?: RcMaterialClass;
+  roughness?: number;
+  metalness?: number;
+  clearcoat?: number;
+  clearcoatRoughness?: number;
+  bumpScale?: number;
+  normalScale?: number;
+  aoIntensity?: number;
+  envMapIntensity?: number;
+  emissiveColor?: string;
+  emissiveIntensity?: number;
+  opacity?: number;
+  transmission?: number;
+  uvRepeat?: [number, number];
+  customMaps?: CustomTextureMaps;
   visible?: boolean;
+  // Character acting overrides
   act?: string;
   expr?: string;
   look?: number;
   view?: 'front' | 'side' | 'back' | 'auto';
+  flush?: number;
+  sweat?: boolean;
+  steam?: boolean;
+}
+
+export interface PracticalLightOverride {
+  id: string;
+  name: string;
+  enabled: boolean;
+  pos: [number, number, number];
+  color: string;
+  intensity: number;
+  distance: number;
+}
+
+export type SceneLightingPresetId =
+  | 'bright_noon'
+  | 'standard_day'
+  | 'golden_sunset'
+  | 'evening_dusk'
+  | 'night_dark'
+  | 'custom';
+
+export interface SceneLightingConfig {
+  presetId: SceneLightingPresetId;
+  // Sun / Key Light
+  sunAzimuth: number; // 0..360 deg
+  sunElevation: number; // 5..85 deg
+  sunColor: string;
+  sunIntensity: number;
+  shadowRadius: number; // 1..16
+  shadowBias: number; // -0.002..0.002
+  shadowStrength: number; // 0..1
+  // Fill & Sky
+  skyColor: string;
+  groundColor: string;
+  hemiIntensity: number;
+  ambientIntensity: number;
+  fogColor: string;
+  fogNear: number;
+  fogFar: number;
+  envIntensity: number;
+  // Post-Processing & Rick's Clips Color Grade
+  bloomThreshold: number; // 0.85..1.20 (default >= 0.96)
+  bloomStrength: number; // 0..1.5 (default 0.35..0.44)
+  bloomRadius: number; // 0..1.2
+  vignette: number; // 0..0.6
+  saturation: number; // 0.5..1.5
+  contrast: number; // 0.7..1.4
+  blackLift: number; // 0.04..0.18 (p1 >= 0.05)
+  shadowTintRgb: [number, number, number]; // e.g. [0.96, 0.94, 1.04]
+  highlightTintRgb: [number, number, number]; // e.g. [1.02, 1.0, 0.98]
+  // Scene Practical Lights
+  practicals: PracticalLightOverride[];
+}
+
+export type ShotTransitionStyle = 'arc' | 'dolly' | 'pan' | 'whip';
+
+export interface ShotCameraOverride {
+  transition: ShotTransitionStyle;
+  smoothness: number; // 0..1 (maps to filter radius + damping)
+  fov?: number;
+  dof: number; // 0..100
+}
+
+export interface AttachedFileRef {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  kind: 'code' | 'image' | 'video' | 'audio' | 'document';
+  textContent?: string;
+  dataUrl?: string;
 }
 
 export interface SceneEdits {
   objects: Record<string, SceneObjectOverride>;
+  lighting?: SceneLightingConfig;
+  shotOverrides?: Record<string, ShotCameraOverride>;
   updatedAt?: string;
 }
 
@@ -138,8 +239,49 @@ export interface EditableObjectInfo {
   act?: string;
   expr?: string;
   look?: number;
+  flush?: number;
+  sweat?: boolean;
+  steam?: boolean;
   color?: string;
+  tint?: string;
+  roughness?: number;
+  metalness?: number;
+  clearcoat?: number;
+  clearcoatRoughness?: number;
+  bumpScale?: number;
+  normalScale?: number;
+  aoIntensity?: number;
+  envMapIntensity?: number;
+  emissiveColor?: string;
+  emissiveIntensity?: number;
+  opacity?: number;
+  transmission?: number;
+  uvRepeat?: [number, number];
   visible: boolean;
+}
+
+export interface LightingMeterReading {
+  meanLuma: number;
+  halo90Pct: number;
+  crushedBlackPct: number;
+  lumaStatus: 'good' | 'warn';
+  haloStatus: 'good' | 'warn';
+  blackStatus: 'good' | 'warn';
+}
+
+export interface StudioSettings {
+  geminiModel: string;
+  geminiApiKeyOverride: string;
+  openaiApiKey: string;
+  whisperBin: string;
+  whisperModel: string;
+  useGeminiAudioFallback: boolean;
+  gridMoveSnap: number;
+  gridRotSnapDeg: number;
+  exportFps: 24 | 30 | 60;
+  exportResolution: '1080x1920' | '720x1280';
+  showLightingMeter: boolean;
+  showCaptions: boolean;
 }
 
 export interface ParsedCar {
