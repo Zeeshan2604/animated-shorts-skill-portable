@@ -1,0 +1,261 @@
+import type {
+  CharacterDef,
+  EnvironmentKitDef,
+  GateReport,
+  LightTier,
+  ProjectDetail,
+  ProjectSummary,
+  RenderJob,
+  SceneEdits,
+  SceneObjectOverride,
+  SkillDocSummary,
+  StudioFileKey,
+  ToolchainInfo,
+} from '../types/studio';
+
+async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, init);
+  const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
+  if (!res.ok) {
+    throw new Error(data.error || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+export const studioApi = {
+  getToolchain: () => apiFetch<ToolchainInfo>('/api/toolchain'),
+
+  installStudioEngine: () =>
+    apiFetch<{ ok: boolean; toolchain: ToolchainInfo; logs: string[] }>(
+      '/api/toolchain/install-studio',
+      { method: 'POST' },
+    ),
+
+  getSkillsAndLibrary: () =>
+    apiFetch<{
+      skills: SkillDocSummary[];
+      characters: CharacterDef[];
+      kits: EnvironmentKitDef[];
+    }>('/api/skills'),
+
+  getSkillDoc: (id: string) =>
+    apiFetch<SkillDocSummary>(`/api/skills/${encodeURIComponent(id)}`),
+
+  listProjects: () => apiFetch<{ projects: ProjectSummary[] }>('/api/projects'),
+
+  getProject: (id: string) =>
+    apiFetch<ProjectDetail>(`/api/projects/${encodeURIComponent(id)}`),
+
+  createProject: (payload: {
+    id: string;
+    title: string;
+    script?: string;
+    lightTier?: LightTier;
+  }) =>
+    apiFetch<ProjectDetail>('/api/projects', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  updateProjectMeta: (
+    id: string,
+    payload: {
+      title?: string;
+      script?: string;
+      cast?: string[];
+      kits?: string[];
+      lightTier?: LightTier;
+    },
+  ) =>
+    apiFetch<{ meta: ProjectDetail['meta'] }>(
+      `/api/projects/${encodeURIComponent(id)}/meta`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  saveSceneEdits: (id: string, sceneEdits: SceneEdits) =>
+    apiFetch<{ project: ProjectDetail }>(
+      `/api/projects/${encodeURIComponent(id)}/scene-edits`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sceneEdits }),
+      },
+    ),
+
+  editSelectedPart: (
+    id: string,
+    payload: {
+      targetId: string;
+      targetName: string;
+      targetKind: 'character' | 'prop' | 'architecture' | 'lighting';
+      currentOverride?: SceneObjectOverride;
+      prompt: string;
+      shotName?: string;
+    },
+  ) =>
+    apiFetch<{ summary: string; patch: Partial<SceneObjectOverride> }>(
+      `/api/projects/${encodeURIComponent(id)}/edit-part`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  saveFile: (
+    id: string,
+    filename: StudioFileKey,
+    content: string,
+    createSnapshot = false,
+    note?: string,
+  ) =>
+    apiFetch<ProjectDetail>(
+      `/api/projects/${encodeURIComponent(id)}/files/${encodeURIComponent(filename)}`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content, createSnapshot, note }),
+      },
+    ),
+
+  createSnapshot: (id: string, note: string) =>
+    apiFetch<{ project: ProjectDetail }>(
+      `/api/projects/${encodeURIComponent(id)}/versions`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ note }),
+      },
+    ),
+
+  restoreSnapshot: (id: string, versionId: string) =>
+    apiFetch<ProjectDetail>(
+      `/api/projects/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}/restore`,
+      { method: 'POST' },
+    ),
+
+  uploadVoiceover: async (id: string, file: File, script: string) => {
+    const form = new FormData();
+    form.append('audio', file);
+    form.append('script', script);
+    return apiFetch<{
+      voiceUrl: string;
+      durationSec: number;
+      wordCount: number;
+      engineUsed: 'whisper' | 'gemini';
+      transcript: string;
+      project: ProjectDetail;
+    }>(`/api/projects/${encodeURIComponent(id)}/voice`, {
+      method: 'POST',
+      body: form,
+    });
+  },
+
+  estimateTimeline: (id: string, script: string, wps = 2.8) =>
+    apiFetch<{ duration: number; wordCount: number; project: ProjectDetail }>(
+      `/api/projects/${encodeURIComponent(id)}/estimate-timeline`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ script, wps }),
+      },
+    ),
+
+  runGates: (id: string) =>
+    apiFetch<GateReport>(`/api/projects/${encodeURIComponent(id)}/gates`, {
+      method: 'POST',
+    }),
+
+  addWaiver: (
+    id: string,
+    payload: { key: string; kind: string; why: string },
+  ) =>
+    apiFetch<ProjectDetail>(
+      `/api/projects/${encodeURIComponent(id)}/waivers`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  generateScript: (payload: {
+    projectId: string;
+    topicOrDraft: string;
+    targetSeconds?: number;
+    selectedCast?: string[];
+    selectedKits?: string[];
+    instructions?: string;
+  }) =>
+    apiFetch<{
+      title: string;
+      hookSummary: string;
+      script: string;
+      recommendedCast: string[];
+      recommendedKits: string[];
+      shotNotes: Array<{
+        shot: string;
+        visual: string;
+        camera: string;
+        lighting: string;
+      }>;
+    }>('/api/ai/script', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  generateCode: (payload: {
+    projectId: string;
+    extraPrompt?: string;
+    autoEstimateTimeline?: boolean;
+  }) =>
+    apiFetch<{ summary: string; project: ProjectDetail }>(
+      '/api/ai/generate-code',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  runAgent: (payload: {
+    projectId: string;
+    role: 'builder' | 'director' | 'lighting' | 'gate_fixer';
+    instruction: string;
+  }) =>
+    apiFetch<{
+      summary: string;
+      changedFiles: string[];
+      project: ProjectDetail;
+    }>('/api/ai/agent', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  listRenderJobs: (id: string) =>
+    apiFetch<{ jobs: RenderJob[] }>(
+      `/api/projects/${encodeURIComponent(id)}/render-jobs`,
+    ),
+
+  startRender: (
+    id: string,
+    payload: {
+      composition: 'Video' | 'Preview' | 'Still' | 'ContactSheet';
+      lightTier: LightTier;
+      frame?: number;
+      allowFailedGates?: boolean;
+    },
+  ) =>
+    apiFetch<RenderJob>(`/api/projects/${encodeURIComponent(id)}/render`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+};

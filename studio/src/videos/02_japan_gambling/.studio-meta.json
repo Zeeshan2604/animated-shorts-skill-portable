@@ -1,0 +1,23 @@
+{
+  "title": "The Window That Breaks Japan's Gambling Law",
+  "script": "[alley_intro] Gambling is illegal in Japan. [neon_street] Yet there's a gambling hall on almost every street. [parlor_aisle] Inside, thousands of machines are flashing and screaming. [prize_counter] Pick cookies, shampoo, or tiny plastic tokens. [secret_window] He slides tokens through, gets cash, and nobody gambled.",
+  "cast": [
+    "youngman",
+    "banker",
+    "man",
+    "baker",
+    "cop",
+    "goldman",
+    "oldman",
+    "youngwoman"
+  ],
+  "kits": [
+    "tokyo_alley",
+    "pachinko_hall"
+  ],
+  "lightTier": "full",
+  "voiceFile": null,
+  "voiceDuration": null,
+  "voiceEngine": "estimated",
+  "updatedAt": "2026-12-03T21:00:00.000Z"
+}

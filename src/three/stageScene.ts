@@ -1,0 +1,320 @@
+import * as THREE from 'three';
+import type {
+  LightTier,
+  ParsedCar,
+  ParsedPerson,
+  ParsedTake,
+  TodName,
+} from '../types/studio';
+import {
+  buildCharsFullCharacter,
+  NOINK,
+  setCharTint,
+} from './characterRig';
+import { setFaceLight } from './faceLight';
+import { buildAllEnvironmentKits } from './envKits';
+import { rcMat } from './rcMaps';
+import {
+  solveRawCameraAtTime,
+  solveSmoothedStageCamera,
+  type SolvedCamera,
+} from './cameraSolver';
+
+export { NOINK, setCharTint, setFaceLight, solveSmoothedStageCamera, type SolvedCamera };
+
+function makeContactShadowTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const g = c.getContext('2d')!;
+  const grad = g.createRadialGradient(64, 64, 4, 64, 64, 60);
+  grad.addColorStop(0, 'rgba(20, 14, 30, 0.58)');
+  grad.addColorStop(0.55, 'rgba(20, 14, 30, 0.24)');
+  grad.addColorStop(1, 'rgba(20, 14, 30, 0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/**
+ * Composite stylized vehicle (1930s sedan or Japanese urban kei van, grounded at y = 0).
+ */
+function buildStylizedVehicle(
+  car: ParsedCar,
+  shadowTex: THREE.CanvasTexture,
+  isTokyo: boolean,
+): THREE.Group {
+  const g = new THREE.Group();
+  g.position.set(car.p[0], car.p[1], car.p[2]);
+  g.rotation.y = car.ry;
+
+  const paintMat = rcMat('paintMetal', { color: car.col }, 1);
+  const glassMat = rcMat('glass', {
+    color: isTokyo ? '#283c5c' : '#bfe3f0',
+    roughness: 0.1,
+    metalness: 0.25,
+  });
+  const chromeMat = rcMat('metal', { color: '#dce2ec', roughness: 0.18, metalness: 0.9 });
+  const tireMat = rcMat('plastic', { color: '#1b1620', roughness: 0.86, clearcoat: 0.05 });
+  g.userData.editableId = 'prop:vehicle';
+  g.userData.editableName = isTokyo ? 'Street Kei Van' : '1930s Sedan';
+  g.userData.editableKind = 'prop';
+  g.userData.materialClass = 'paintMetal';
+
+  const shadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.7, 1.8),
+    new THREE.MeshBasicMaterial({
+      map: shadowTex,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.52,
+    }),
+  );
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.y = 0.02;
+  g.add(shadow);
+
+  if (isTokyo) {
+    // Sleek Japanese kei box van (exact reference night-street vehicle!)
+    const vanBody = new THREE.Mesh(new THREE.BoxGeometry(3.1, 1.25, 1.48), paintMat);
+    vanBody.position.y = 0.94;
+    vanBody.castShadow = true;
+    const windshield = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.55, 1.32), glassMat);
+    windshield.position.set(1.5, 1.22, 0);
+    const sideWin = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.45, 1.51), glassMat);
+    sideWin.position.set(-0.1, 1.22, 0);
+    g.add(vanBody, windshield, sideWin);
+  } else {
+    const body = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.58, 1.46), paintMat);
+    body.position.y = 0.58;
+    body.castShadow = true;
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.56, 1.34), paintMat);
+    cabin.position.set(-0.22, 1.12, 0);
+    cabin.castShadow = true;
+    const sideWin = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.36, 1.38), glassMat);
+    sideWin.position.set(-0.22, 1.14, 0);
+    const frontWin = new THREE.Mesh(new THREE.BoxGeometry(1.69, 0.36, 1.1), glassMat);
+    frontWin.position.set(-0.22, 1.14, 0);
+    g.add(body, cabin, sideWin, frontWin);
+  }
+
+  // Glowing headlights + chrome bumpers
+  const bumperGeo = new THREE.BoxGeometry(0.14, 0.12, 1.54);
+  const frontBumper = new THREE.Mesh(bumperGeo, chromeMat);
+  frontBumper.position.set(1.62, 0.38, 0);
+  const rearBumper = new THREE.Mesh(bumperGeo, chromeMat);
+  rearBumper.position.set(-1.62, 0.38, 0);
+  g.add(frontBumper, rearBumper);
+
+  const headLightMat = new THREE.MeshStandardMaterial({
+    color: '#fff6d8',
+    emissive: '#ffd878',
+    emissiveIntensity: isTokyo ? 1.4 : 0.5,
+  });
+  for (const side of [-0.46, 0.46]) {
+    const hl = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.12, 12), headLightMat);
+    hl.rotation.z = Math.PI / 2;
+    hl.position.set(1.56, 0.62, side);
+    g.add(hl);
+  }
+
+  const wheelGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.22, 16);
+  const hubGeo = new THREE.CylinderGeometry(0.14, 0.14, 0.24, 12);
+  for (const [wx, wz] of [
+    [1.02, 0.72],
+    [1.02, -0.72],
+    [-1.02, 0.72],
+    [-1.02, -0.72],
+  ]) {
+    const wheel = new THREE.Mesh(wheelGeo, tireMat);
+    wheel.rotation.x = Math.PI / 2;
+    wheel.position.set(wx, 0.32, wz);
+    const hub = new THREE.Mesh(hubGeo, chromeMat);
+    hub.rotation.x = Math.PI / 2;
+    hub.position.set(wx, 0.32, wz);
+    g.add(wheel, hub);
+  }
+
+  return g;
+}
+
+export function solveStageCamera(
+  takes: ParsedTake[],
+  people: ParsedPerson[],
+  rt: number,
+  shotName: string,
+): SolvedCamera {
+  return solveRawCameraAtTime(takes, people, rt, shotName);
+}
+
+export interface PracticalLightSpec {
+  color: string;
+  intensity: number;
+  distance: number;
+  position: [number, number, number];
+}
+
+export function getLightingColors(
+  tod: TodName,
+  tier: LightTier,
+  kits: string[] = [],
+  shotName = '',
+) {
+  const isFull = tier === 'full';
+  const isTokyo = kits.includes('tokyo_alley') || kits.includes('pachinko_hall');
+  const isInteriorShot =
+    shotName.includes('parlor') || shotName.includes('prize') || shotName.includes('counter');
+
+  if (isTokyo && isInteriorShot) {
+    // Warm brightly lit Pachinko Parlor & Prize Counter interior
+    return {
+      bg: '#2b1e1b',
+      fog: '#2b1e1b',
+      sun: '#fff0d2',
+      sunI: isFull ? 1.85 : 1.45,
+      sky: '#ffe8c4',
+      ground: '#6c2a2a',
+      hemiI: isFull ? 1.2 : 1.35,
+      rim: '#ffd080',
+      rimI: isFull ? 0.65 : 0.4,
+      sunPos: [6, 12, 8] as [number, number, number],
+      exposure: isFull ? 1.15 : 1.06,
+      charTint: '#fff6ec',
+      nightK: 0,
+      faceTod: 'workshop' as const,
+      practicals: [
+        { color: '#ffe5a8', intensity: 14, distance: 16, position: [23, 3.0, -2.5] },
+        { color: '#ffcf70', intensity: 11, distance: 14, position: [23, 2.5, -7.0] },
+        { color: '#ffe4b4', intensity: 14, distance: 16, position: [-19.2, 2.8, -8.5] },
+        { color: '#ffbf68', intensity: 10, distance: 12, position: [-21.5, 2.2, -9.8] },
+      ] as PracticalLightSpec[],
+    };
+  }
+
+  if (isTokyo || tod === 'workshop') {
+    // Moody indigo-cobalt Japanese night street & back alley with warm golden window + cyan/magenta neon
+    return {
+      bg: '#101730',
+      fog: '#121a35',
+      sun: '#7d9cf0',
+      sunI: isFull ? 0.72 : 0.65,
+      sky: '#3c54a0',
+      ground: '#18142e',
+      hemiI: isFull ? 0.76 : 0.9,
+      rim: '#ff9a52',
+      rimI: isFull ? 0.85 : 0.45,
+      sunPos: [-10, 16, 12] as [number, number, number],
+      exposure: isFull ? 1.12 : 1.04,
+      charTint: '#eef0ff',
+      nightK: isTokyo ? 0.35 : 0.15,
+      faceTod: 'workshop' as const,
+      practicals: [
+        { color: '#ffb444', intensity: 9.5, distance: 9.2, position: [0, 1.55, -2.65] },
+        { color: '#38c8ff', intensity: 8.5, distance: 7.0, position: [-1.1, 1.4, 1.45] },
+        { color: '#ff4ab2', intensity: 16, distance: 15, position: [-4.4, 4.8, 6.4] },
+        { color: '#ffba52', intensity: 11, distance: 10, position: [-6.8, 1.9, 5.8] },
+        { color: '#ff5238', intensity: 8.0, distance: 7.5, position: [3.2, 2.8, 5.4] },
+      ] as PracticalLightSpec[],
+    };
+  }
+
+  if (tod === 'golden') {
+    return {
+      bg: isFull ? '#e29f6b' : '#eab586',
+      fog: isFull ? '#e29f6b' : '#eab586',
+      sun: '#ffb96a',
+      sunI: isFull ? 2.4 : 1.7,
+      sky: '#ffdcb4',
+      ground: '#4a3d52',
+      hemiI: isFull ? 0.88 : 1.08,
+      rim: '#7ea2f2',
+      rimI: isFull ? 0.9 : 0.45,
+      sunPos: [18, 9, 10] as [number, number, number],
+      exposure: isFull ? 1.12 : 1.04,
+      charTint: '#fff2e6',
+      nightK: 0,
+      faceTod: 'golden' as const,
+      practicals: [] as PracticalLightSpec[],
+    };
+  }
+
+  // 'day'
+  return {
+    bg: isFull ? '#7dbce6' : '#8ec8eb',
+    fog: isFull ? '#96cbe8' : '#a4d3ed',
+    sun: '#fff2d6',
+    sunI: isFull ? 2.25 : 1.65,
+    sky: '#d9f0ff',
+    ground: '#5d7c7a',
+    hemiI: isFull ? 0.9 : 1.12,
+    rim: '#a6c8f5',
+    rimI: isFull ? 0.78 : 0.4,
+    sunPos: [14, 18, 12] as [number, number, number],
+    exposure: isFull ? 1.1 : 1.02,
+    charTint: '#fffdf9',
+    nightK: 0,
+    faceTod: 'day' as const,
+    practicals: [] as PracticalLightSpec[],
+  };
+}
+
+export function createStageBuilders() {
+  const shadowTex = makeContactShadowTexture();
+  return {
+    shadowTex,
+    buildCharacterGroup: (
+      person: ParsedPerson,
+      frame: number,
+      camPos: THREE.Vector3,
+      vel?: THREE.Vector3 | null,
+      colorOverride?: string,
+      opts?: {
+        walkDist?: number;
+        from?: { act: string; expr?: string };
+        k?: number;
+      },
+    ) => {
+      const payload = {
+        ...person,
+        ...(colorOverride ? { colorOverride } : {}),
+        ...(opts?.walkDist !== undefined ? { walkDist: opts.walkDist } : {}),
+        ...(opts?.from ? { from: opts.from, k: opts.k } : {}),
+      } as unknown as ParsedPerson;
+      const grp = buildCharsFullCharacter(payload, frame, camPos, vel);
+      grp.userData.editableId = `char:${person.who}`;
+      grp.userData.editableName = person.who;
+      grp.userData.editableKind = 'character';
+      return grp;
+    },
+    buildVintageCar: (car: ParsedCar, isTokyo = false) =>
+      buildStylizedVehicle(car, shadowTex, isTokyo),
+    buildEnvironmentGroup: buildAllEnvironmentKits,
+    dispose: () => {
+      shadowTex.dispose();
+    },
+  };
+}
+
+export function disposeObject3D(obj: THREE.Object3D) {
+  obj.traverse((child) => {
+    if (child instanceof THREE.Mesh) {
+      if (child.userData?.sharedAsset) return;
+      child.geometry.dispose();
+      const mats = Array.isArray(child.material)
+        ? child.material
+        : [child.material];
+      for (const m of mats) {
+        const texKeys = ['map', 'emissiveMap', 'normalMap', 'roughnessMap', 'aoMap'] as const;
+        for (const k of texKeys) {
+          const tex = (m as unknown as Record<string, unknown>)[k];
+          if (tex instanceof THREE.Texture && !tex.userData?.cachedRcMap) {
+            tex.dispose();
+          }
+        }
+        m.dispose();
+      }
+    }
+  });
+}

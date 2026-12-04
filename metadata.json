@@ -1,0 +1,8 @@
+{
+  "name": "AnimatedShorts Studio",
+  "description": "AI-assisted Three.js and Remotion code-to-video production studio powered by AnimatedShortsKit skills, Whisper voiceover timing, hard-gate validation, and Full HD 1080x1920 rendering.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

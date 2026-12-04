@@ -1,0 +1,10 @@
+{
+  "status": "error",
+  "hardCount": 0,
+  "waivedCount": 0,
+  "warningCount": 0,
+  "typecheckErrors": [],
+  "issues": [],
+  "rawOutput": "/app/applet/studio/src/videos/02_japan_gambling/takes.ts:9\n      K(R.alley_intro, ['man', 'baker'], 'FS', 0, 5, 42, {push: 1.08}),\n          ^\n\nTypeError: Cannot read properties of undefined (reading 'alley_intro')\n    at <anonymous> (/app/applet/studio/src/videos/02_japan_gambling/takes.ts:9:11)\n    at Object.<anonymous> (/app/applet/studio/src/videos/02_japan_gambling/takes.ts:40:1)\n    at Module._compile (node:internal/modules/cjs/loader:1781:14)\n    at Object.transformer (/app/applet/node_modules/tsx/dist/register-B1c7OH6V.cjs:22:2188)\n    at Module.load (node:internal/modules/cjs/loader:1505:32)\n    at Function._load (node:internal/modules/cjs/loader:1309:12)\n    at wrapModuleLoad (node:internal/modules/cjs/loader:254:19)\n    at Module.require (node:internal/modules/cjs/loader:1527:12)\n    at require (node:internal/modules/helpers:147:16)\n    at <anonymous> (/app/applet/studio/src/engine/camera/camera.ts:17:51)\n\nNode.js v22.23.5",
+  "checkedAt": "2026-12-03T21:21:03.294Z"
+}

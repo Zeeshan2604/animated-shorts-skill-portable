@@ -1,0 +1,10 @@
+{
+  "status": "pass",
+  "hardCount": 0,
+  "waivedCount": 0,
+  "warningCount": 0,
+  "typecheckErrors": [],
+  "issues": [],
+  "rawOutput": "\n\nGATES: PASS  hard=0  waived=0  warnings=0\n",
+  "checkedAt": "2026-12-03T20:42:04.368Z"
+}

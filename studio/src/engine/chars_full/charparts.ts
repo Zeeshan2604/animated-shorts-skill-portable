@@ -2,31 +2,31 @@
 // texture (cached by key) and mounted on an alpha-tested plane by rig.tsx. Units are metres; canvas drawings use a
 // y-DOWN frame whose origin is the part's pivot (anchor).
 import * as THREE from 'three';
-export const INK = '#2b2920';   // LINE-AGENT: source is olive-brown because the day grade/colour pass pulls dark G down ~15: renders ~#2d2122 like RC (ring median); old #241726 rendered #24092d magenta-black
+export const INK = '#242022';   // Crisp even dark charcoal-brown border matching modern Rick's Clips
 
 // ---------- skeleton (metres, adult, before Look.scale) ----------
 export const SK = {
-  T: 0.18, S: 0.18, FH: 0.035,          // FACES: thigh, shin, ankle height - legs ~0.8 head heights (RC 0.6-0.9; was 0.30/0.29 = 1.3-1.6)
-  HX: 0.06,                             // hip half spacing (front view; narrower body)
-  NECK: 0.49, HC: 0.205,                // neck pivot above hips, head centre above neck
-  SX: 0.135, SY: 0.375,                 // shoulder (front view) relative to hips (arms hug the narrower body)
-  UA: 0.215, FA: 0.2,                   // upper arm, forearm (hands hang at the hip line, not the knees)
-  RX: 0.258, RY: 0.252,                 // FACES: head radii - white ball, h:w ~0.96 after SHAPES (RC 0.9-1.05)
-  TOP: 0.56, BOT: 0.075,                // body top above hips / bottom below hips
-  VN: 0,                                // rcBody vest: neckline (V, bow tie, buttons) above hips; 0 = at the body top
+  T: 0.315, S: 0.365, FH: 0.038,        // Long slender stick legs (T+S = 0.68m)
+  HX: 0.066,                            // hip half spacing (slim bean torso)
+  NECK: 0.51, HC: 0.215,                // neck pivot above hips, head centre above neck
+  SX: 0.125, SY: 0.44,                  // high shoulder socket near neck/collar
+  UA: 0.255, FA: 0.255,                 // long graceful arms reaching cleanly to lower hip/hem
+  RX: 0.258, RY: 0.256,                 // expressive near-white egg/bean head radii
+  TOP: 0.50, BOT: 0.03,                 // compact high bean torso above long legs
+  VN: 0.45,                             // rcBody neckline above hips
 };
 /** per-video skeleton override (call once at module load from the video's stage.ts; other videos keep the defaults above) */
 export function setSkeleton(o: Partial<typeof SK>) { Object.assign(SK, o); }
-/** FACES: leg length removed vs the old rig (m) - in-car seats and props that sat on the old hip height move up/down by this */
-export const LEG_DROP = 0.23;
-/** ENGINE v1.1: props sized to the short-legged cast. Shopping cart scale (handle 1.0 m -> 0.65 m, just above the hips; heads stay above the basket) */
-export const CART_K = 0.65;
+/** FACES: leg length delta reference */
+export const LEG_DROP = 0.0;
+/** ENGINE v1.1: props sized to cast */
+export const CART_K = 0.78;
 /** FACES: every head is an unlit near-white ball (RC #fcf7f4, luma 0.97-1.0); Look.skin is kept for big bare arms only */
 export const FACE = '#fdf9f6';
-const OUT = 0.0135;                     // main outline width (m) ~2.8% of head width (reference 2.5-3.2%)
-const INK_DX = 0.0034, INK_DY = 0.0046;   // SHAPE: brush weight - ink is heavier on the lower/back edge (offset ink under the fill)
-const LIMB = '#3a2a2c';                 // stick limbs (reference: dark sticks + ball hands)
-const LIMB_INK = 0.0105;                // limb/hand/foot outline (was 9 mm)
+const OUT = 0.0135;                     // main outline width (m) ~2.6% of head width
+const INK_DX = 0.0034, INK_DY = 0.0046;   // legacy constant kept for compatibility
+const LIMB = '#262224';                 // crisp solid dark stick limbs + compact nub hands
+const LIMB_INK = 0.0095;                // clean uniform limb/hand/foot outline
 
 export type Who = 'goldman' | 'woman' | 'man' | 'grandma' | 'youngman' | 'youngwoman' | 'shopper' | 'shopper2' | 'kid' | 'magee' | 'preacher' | 'rancher' | 'cop'
   | 'gus' | 'marcel' | 'gaston' | 'soldier'
@@ -43,77 +43,74 @@ export type Look = {
   rcArms?: boolean; rcHead?: boolean; rcFace?: boolean; rcBody?: boolean; rcSack?: Partial<Sack>;
   rcShoulder?: boolean; rcLegs?: boolean; rcHair?: 'swoop' | 'quiff' | 'tousled'; rcNoEar?: boolean;
 };
-// 1930s Oklahoma cast, palette kept to the set's oranges / teals / creams
+// Modern Rick's Clips cast: all characters use rcBody/rcHead/rcFace/rcArms/rcShoulder/rcLegs/rcNoEar + fitted hair
 export const LOOKS: Record<Who, Look> = {
-  goldman: {skin: '#f7e4d2', hair: '#3a2a22', hairStyle: 'part', hat: 'fedora', hatCol: '#6b5240', hatBand: '#2a1f1a', outfit: 'suit', main: '#3d4a66', second: '#f4ead6', accent: '#d0532f', pants: '#2c3449', apron: true, glasses: true, shoe: '#2a1d1a'},
-  woman: {skin: '#f8e6d6', hair: '#6a3420', hairStyle: 'bob', hat: 'cloche', hatCol: '#2f6f73', hatBand: '#f4ead6', outfit: 'dress', main: '#d0532f', second: '#f4ead6', accent: '#2f6f73', dots: '#f4ead6', shoe: '#4a2418', scale: 0.90, wide: 0.88, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcNoEar: true},
-  man: {skin: '#f2d6bd', hair: '#2a1f1a', hairStyle: 'part', hat: 'cap', hatCol: '#5a5866', outfit: 'overalls', main: '#ece0c6', second: '#4f7fa0', accent: '#f2b234', bigArms: true, mustache: true, wide: 1.18, shoe: '#3a2620'},
-  grandma: {skin: '#f8e9dc', hair: '#dedbe4', hairStyle: 'bun', outfit: 'dress', main: '#8f6aa8', second: '#f7f0e2', accent: '#f2b234', lace: true, glasses: true, scale: 0.95, shoe: '#2a1d1a'},
-  youngman: {skin: '#f0d2b6', hair: '#3a281e', hairStyle: 'slick', outfit: 'vest', main: '#d89e34', second: '#f4ead6', accent: '#2f6f73', pants: '#344462', shoe: '#2a1d1a', scale: 0.94, wide: 0.92, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcHair: 'swoop', rcNoEar: true},
-  youngwoman: {skin: '#fbeadb', hair: '#e0a040', hairStyle: 'wave', outfit: 'dress', main: '#3f9a8c', second: '#f4ead6', accent: '#2f6f73', dots: '#bfe3d8', scale: 0.97, shoe: '#7a3b22'},
-  shopper: {skin: '#f7e4d2', hair: '#4a2a1e', hairStyle: 'bob', hat: 'cloche', hatCol: '#d0532f', hatBand: '#f2b234', outfit: 'dress', main: '#5b7fb5', second: '#f4ead6', accent: '#2c3449', dots: '#e9dcc0', shoe: '#2a1d1a'},
-  shopper2: {skin: '#e8c4a4', hair: '#221c1a', hairStyle: 'slick', outfit: 'suit', main: '#a8443a', second: '#f4ead6', accent: '#2f4f6a', pants: '#323642', mustache: true, shoe: '#1e1a1c', scale: 0.96, wide: 0.95, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcHair: 'quiff', rcNoEar: true},
-  kid: {skin: '#f2d6bd', hair: '#4a2e1e', hairStyle: 'kid', hat: 'cap', hatCol: '#b2391f', outfit: 'kid', main: '#e8d8b8', second: '#4a5264', accent: '#b2391f', shoe: '#2a1d1a', scale: 0.72, headK: 1.1, wide: 0.92, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcNoEar: true},
-  magee: {skin: '#f4dcc6', hair: '#9296a0', hairStyle: 'part', outfit: 'suit', main: '#2b3e5e', second: '#f4ead6', accent: '#c83c28', pants: '#243048', glasses: true, mustache: true, shoe: '#2a1d1a', scale: 0.96, wide: 0.94, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcHair: 'swoop', rcNoEar: true},
-  preacher: {skin: '#f2d4b8', hair: '#2a2024', hairStyle: 'part', hat: 'fedora', hatCol: '#26242c', hatBand: '#4a4650', outfit: 'suit', main: '#2b2a33', second: '#f8f4ea', accent: '#f8f4ea', pants: '#24232a', shoe: '#1a1618'},
-  rancher: {skin: '#e2b48e', hair: '#6a4a2a', hairStyle: 'part', hat: 'fedora', hatCol: '#c89a5a', hatBand: '#6a3a1e', outfit: 'vest', main: '#8a5a32', second: '#e8d8b8', accent: '#b2391f', pants: '#4a5a7a', mustache: true, wide: 1.1, shoe: '#5a3a22'},
-  cop: {skin: '#f0d0b2', hair: '#2a2220', hairStyle: 'part', hat: 'cap', hatCol: '#1b2d4a', hatBand: '#e4ba4c', outfit: 'suit', main: '#1e3354', second: '#f4f0e4', accent: '#e4ba4c', pants: '#17253d', mustache: true, shoe: '#1c181a', scale: 0.98, wide: 0.94, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcNoEar: true},
-  gus: {skin: '#f0d2b6', hair: '#2a1f1a', hairStyle: 'part', outfit: 'vest', main: '#2f6f73', second: '#f4ead6', accent: '#3d4a66', pants: '#384a6b', shoe: '#3a2620', rcArms: true, rcHead: true, wide: 0.92, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcHair: 'swoop', rcNoEar: true},
-  marcel: {skin: '#f4dcc6', hair: '#4a3224', hairStyle: 'part', hat: 'shako', hatCol: '#242630', hatBand: '#c8432a', outfit: 'military', main: '#283e66', second: '#f4ead6', accent: '#c8432a', pants: '#e8dec8', shoe: '#2a1d1a', scale: 0.96, wide: 0.88, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcNoEar: true},
-  gaston: {skin: '#f6dfca', hair: '#2a1f1a', hairStyle: 'part', hat: 'toque', hatCol: '#fbf7ee', hatBand: '#e2dac8', outfit: 'chef', main: '#fbf6ea', second: '#c8432a', accent: '#e0b24a', pants: '#2c303a', apron: true, mustache: true, scale: 1.05, wide: 1.15, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcNoEar: true},
-  tech: {skin: '#f8f8fa', hair: '#2a2a32', hairStyle: 'part', hat: 'hardhat', hatCol: '#ffd21f', hatBand: '#d49a08', outfit: 'overalls', main: '#ffffff', second: '#f2f5f8', accent: '#f5c524', pants: '#e8edf2', shoe: '#242830', scale: 0.98, wide: 0.95, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcNoEar: true},
-  soldier: {skin: '#edd0b6', hair: '#3a2a22', hairStyle: 'part', hat: 'shako', hatCol: '#242630', hatBand: '#e0b24a', outfit: 'military', main: '#2c446e', second: '#f4ead6', accent: '#c8432a', pants: '#ded4bc', shoe: '#2a1d1a', scale: 0.98, wide: 0.96, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcNoEar: true},
+  goldman: {skin: '#f7e4d2', hair: '#2e221c', hairStyle: 'part', outfit: 'suit', main: '#384b6b', second: '#f4ead6', accent: '#d0532f', pants: '#273145', glasses: true, shoe: '#242022', scale: 0.96, wide: 0.92, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcHair: 'swoop', rcNoEar: true},
+  woman: {skin: '#f8e6d6', hair: '#5d2e1e', hairStyle: 'bob', outfit: 'dress', main: '#c94c38', second: '#f4ead6', accent: '#2f6f73', dots: '#f4ead6', shoe: '#242022', scale: 0.91, wide: 0.88, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcHair: 'tousled', rcNoEar: true},
+  man: {skin: '#f2d6bd', hair: '#2a1f1a', hairStyle: 'part', outfit: 'overalls', main: '#ece0c6', second: '#4f7fa0', accent: '#f2b234', mustache: true, wide: 0.98, scale: 0.98, shoe: '#242022', rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcHair: 'quiff', rcNoEar: true},
+  grandma: {skin: '#f8e9dc', hair: '#d2cfd9', hairStyle: 'bun', outfit: 'dress', main: '#826099', second: '#f7f0e2', accent: '#f2b234', lace: true, glasses: true, scale: 0.92, wide: 0.90, shoe: '#242022', rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcNoEar: true},
+  youngman: {skin: '#f0d2b6', hair: '#2f2018', hairStyle: 'slick', outfit: 'vest', main: '#d89e34', second: '#f4ead6', accent: '#2f6f73', pants: '#344462', shoe: '#242022', scale: 0.94, wide: 0.90, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcHair: 'swoop', rcNoEar: true},
+  youngwoman: {skin: '#fbeadb', hair: '#c98834', hairStyle: 'wave', outfit: 'dress', main: '#388d80', second: '#f4ead6', accent: '#2f6f73', dots: '#bfe3d8', scale: 0.92, wide: 0.88, shoe: '#242022', rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcHair: 'tousled', rcNoEar: true},
+  shopper: {skin: '#f7e4d2', hair: '#4a2a1e', hairStyle: 'bob', outfit: 'dress', main: '#4f73a8', second: '#f4ead6', accent: '#2c3449', dots: '#e9dcc0', shoe: '#242022', scale: 0.92, wide: 0.89, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcHair: 'swoop', rcNoEar: true},
+  shopper2: {skin: '#e8c4a4', hair: '#221c1a', hairStyle: 'slick', outfit: 'suit', main: '#a8443a', second: '#f4ead6', accent: '#2f4f6a', pants: '#323642', mustache: true, shoe: '#242022', scale: 0.96, wide: 0.93, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcHair: 'quiff', rcNoEar: true},
+  kid: {skin: '#f2d6bd', hair: '#4a2e1e', hairStyle: 'kid', outfit: 'kid', main: '#e8d8b8', second: '#4a5264', accent: '#b2391f', shoe: '#242022', scale: 0.74, headK: 1.08, wide: 0.90, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcHair: 'tousled', rcNoEar: true},
+  magee: {skin: '#f4dcc6', hair: '#8d929e', hairStyle: 'part', outfit: 'suit', main: '#2b3e5e', second: '#f4ead6', accent: '#c83c28', pants: '#243048', glasses: true, mustache: true, shoe: '#242022', scale: 0.96, wide: 0.92, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcHair: 'swoop', rcNoEar: true},
+  preacher: {skin: '#f2d4b8', hair: '#2a2024', hairStyle: 'part', outfit: 'suit', main: '#2b2a33', second: '#f8f4ea', accent: '#f8f4ea', pants: '#24232a', shoe: '#242022', scale: 0.96, wide: 0.90, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcHair: 'swoop', rcNoEar: true},
+  rancher: {skin: '#e2b48e', hair: '#5c3f24', hairStyle: 'part', outfit: 'vest', main: '#8a5a32', second: '#e8d8b8', accent: '#b2391f', pants: '#4a5a7a', mustache: true, wide: 0.96, scale: 0.97, shoe: '#242022', rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcHair: 'quiff', rcNoEar: true},
+  cop: {skin: '#f0d0b2', hair: '#2a2220', hairStyle: 'part', hat: 'cap', hatCol: '#1b2d4a', hatBand: '#e4ba4c', outfit: 'suit', main: '#1e3354', second: '#f4f0e4', accent: '#e4ba4c', pants: '#17253d', mustache: true, shoe: '#242022', scale: 0.97, wide: 0.93, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcNoEar: true},
+  gus: {skin: '#f0d2b6', hair: '#2a1f1a', hairStyle: 'part', outfit: 'vest', main: '#2f6f73', second: '#f4ead6', accent: '#3d4a66', pants: '#384a6b', shoe: '#242022', rcArms: true, rcHead: true, wide: 0.90, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcHair: 'swoop', rcNoEar: true},
+  marcel: {skin: '#f4dcc6', hair: '#4a3224', hairStyle: 'part', hat: 'shako', hatCol: '#242630', hatBand: '#c8432a', outfit: 'military', main: '#283e66', second: '#f4ead6', accent: '#c8432a', pants: '#e8dec8', shoe: '#242022', scale: 0.96, wide: 0.88, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcNoEar: true},
+  gaston: {skin: '#f6dfca', hair: '#2a1f1a', hairStyle: 'part', hat: 'toque', hatCol: '#fbf7ee', hatBand: '#e2dac8', outfit: 'chef', main: '#fbf6ea', second: '#c8432a', accent: '#e0b24a', pants: '#2c303a', apron: true, mustache: true, scale: 1.02, wide: 1.04, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcNoEar: true},
+  tech: {skin: '#f8f8fa', hair: '#2a2a32', hairStyle: 'part', hat: 'hardhat', hatCol: '#ffd21f', hatBand: '#d49a08', outfit: 'overalls', main: '#ffffff', second: '#f2f5f8', accent: '#f5c524', pants: '#e8edf2', shoe: '#242830', scale: 0.97, wide: 0.94, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcNoEar: true},
+  soldier: {skin: '#edd0b6', hair: '#3a2a22', hairStyle: 'part', hat: 'shako', hatCol: '#242630', hatBand: '#e0b24a', outfit: 'military', main: '#2c446e', second: '#f4ead6', accent: '#c8432a', pants: '#ded4bc', shoe: '#242022', scale: 0.97, wide: 0.94, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcNoEar: true},
   // ---- 1910 Cincinnati "Kiss Ban" cast ----
-  imogene: {skin: '#f8e6d6', hair: '#4a241c', hairStyle: 'bun', outfit: 'gown', main: '#2a3e5c', second: '#f4ead6', accent: '#a82220', lace: true, pin: true, shoe: '#2a1d1a', scale: 0.9, wide: 0.88, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcNoEar: true},
-  hostess: {skin: '#f7e4d2', hair: '#6a5660', hairStyle: 'bun', hat: 'picture', hatCol: '#581a28', hatBand: '#e8d4a8', outfit: 'gown', main: '#7e2234', second: '#f4ead6', accent: '#d8a642', lace: true, shoe: '#2a1d1a', scale: 0.94, wide: 1.02, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcNoEar: true},
+  imogene: {skin: '#f8e6d6', hair: '#4a241c', hairStyle: 'bun', outfit: 'gown', main: '#2a3e5c', second: '#f4ead6', accent: '#a82220', lace: true, pin: true, shoe: '#242022', scale: 0.90, wide: 0.88, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcNoEar: true},
+  hostess: {skin: '#f7e4d2', hair: '#6a5660', hairStyle: 'bun', hat: 'picture', hatCol: '#581a28', hatBand: '#e8d4a8', outfit: 'gown', main: '#7e2234', second: '#f4ead6', accent: '#d8a642', lace: true, shoe: '#242022', scale: 0.94, wide: 0.98, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcNoEar: true},
   bride: {skin: '#fbeadb', hair: '#8c4a28', hairStyle: 'wave', hat: 'veil', hatCol: '#f2ece0', hatBand: '#d4a64a', outfit: 'bride', main: '#f2ecde', second: '#e8dec6', accent: '#c8b896', lace: true, pin: true, shoe: '#e8dec6', scale: 0.89, wide: 0.88, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcNoEar: true},
-  groom: {skin: '#f0d2b6', hair: '#2c1f1a', hairStyle: 'slick', hat: 'tophat', hatCol: '#24222c', hatBand: '#8c2226', outfit: 'suit', main: '#262834', second: '#f4ead6', accent: '#2c3448', pants: '#222430', shoe: '#1a181e', scale: 0.93, wide: 0.92, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcNoEar: true},
-  husband: {skin: '#f2d6bd', hair: '#3a2a20', hairStyle: 'part', hat: 'boater', hatCol: '#e4c884', hatBand: '#9e2420', outfit: 'vest', main: '#6c5a46', second: '#f4ead6', accent: '#2f6f73', pants: '#3a4254', mustache: true, glasses: true, shoe: '#2a1d1a', scale: 0.92, wide: 0.95, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcNoEar: true},
-  minister: {skin: '#f4dcc6', hair: '#8e8a96', hairStyle: 'part', outfit: 'suit', main: '#282730', second: '#f4efe4', accent: '#f4efe4', pants: '#222128', glasses: true, mustache: true, shoe: '#1a1618', scale: 0.96, wide: 0.96, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcNoEar: true},
-  guest_f: {skin: '#f8e6d6', hair: '#b87834', hairStyle: 'bob', hat: 'cloche', hatCol: '#d48238', hatBand: '#f4ead6', outfit: 'gown', main: '#2f7276', second: '#f4ead6', accent: '#d48238', dots: '#c8e4e0', pin: true, shoe: '#3a241c', scale: 0.88, wide: 0.88, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcNoEar: true},
-  guest_m: {skin: '#f0d0b2', hair: '#2a1e18', hairStyle: 'part', hat: 'fedora', hatCol: '#685240', hatBand: '#2a1f1a', outfit: 'suit', main: '#485268', second: '#f4ead6', accent: '#b83c28', pants: '#323848', mustache: true, shoe: '#2a1d1a', scale: 0.94, wide: 1.0, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcNoEar: true},
-  newsboy: {skin: '#f2d6bd', hair: '#5a341e', hairStyle: 'kid', hat: 'cap', hatCol: '#a82c24', outfit: 'kid', main: '#e4d6b8', second: '#4e5464', accent: '#a82c24', shoe: '#2a1d1a', scale: 0.72, headK: 1.1, wide: 0.92, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcNoEar: true},
-  couple_f: {skin: '#fbeadb', hair: '#42261c', hairStyle: 'wave', outfit: 'dress', main: '#c84b3e', second: '#f4ead6', accent: '#305c68', shoe: '#4a2418', scale: 0.87, wide: 0.86, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcNoEar: true},
-  couple_m: {skin: '#edd0b6', hair: '#2a1f1a', hairStyle: 'part', outfit: 'vest', main: '#3a5d7c', second: '#f4ead6', accent: '#c84b3e', pants: '#2e3848', shoe: '#2a1d1a', scale: 0.91, wide: 0.92, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcHair: 'quiff', rcNoEar: true},
-  keeper: {skin: '#fdf9f6', hair: '#4a3628', hairStyle: 'part', hat: 'souwester', hatCol: '#d4ae48', hatBand: '#8b6d22', outfit: 'sweater', main: '#384f66', second: '#e4dac2', accent: '#c87c38', pants: '#463b30', shoe: '#262b26', scale: 0.96, wide: 0.96, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcNoEar: true},
+  groom: {skin: '#f0d2b6', hair: '#2c1f1a', hairStyle: 'slick', hat: 'tophat', hatCol: '#24222c', hatBand: '#8c2226', outfit: 'suit', main: '#262834', second: '#f4ead6', accent: '#2c3448', pants: '#222430', shoe: '#242022', scale: 0.93, wide: 0.90, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcNoEar: true},
+  husband: {skin: '#f2d6bd', hair: '#3a2a20', hairStyle: 'part', outfit: 'vest', main: '#6c5a46', second: '#f4ead6', accent: '#2f6f73', pants: '#3a4254', mustache: true, glasses: true, shoe: '#242022', scale: 0.93, wide: 0.92, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcHair: 'swoop', rcNoEar: true},
+  minister: {skin: '#f4dcc6', hair: '#8e8a96', hairStyle: 'part', outfit: 'suit', main: '#282730', second: '#f4efe4', accent: '#f4efe4', pants: '#222128', glasses: true, mustache: true, shoe: '#242022', scale: 0.96, wide: 0.93, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcHair: 'swoop', rcNoEar: true},
+  guest_f: {skin: '#f8e6d6', hair: '#b87834', hairStyle: 'bob', outfit: 'gown', main: '#2f7276', second: '#f4ead6', accent: '#d48238', dots: '#c8e4e0', pin: true, shoe: '#242022', scale: 0.89, wide: 0.88, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcHair: 'tousled', rcNoEar: true},
+  guest_m: {skin: '#f0d0b2', hair: '#2a1e18', hairStyle: 'part', outfit: 'suit', main: '#485268', second: '#f4ead6', accent: '#b83c28', pants: '#323848', mustache: true, shoe: '#242022', scale: 0.95, wide: 0.94, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcHair: 'quiff', rcNoEar: true},
+  newsboy: {skin: '#f2d6bd', hair: '#5a341e', hairStyle: 'kid', hat: 'cap', hatCol: '#a82c24', outfit: 'kid', main: '#e4d6b8', second: '#4e5464', accent: '#a82c24', shoe: '#242022', scale: 0.74, headK: 1.08, wide: 0.90, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcNoEar: true},
+  couple_f: {skin: '#fbeadb', hair: '#42261c', hairStyle: 'wave', outfit: 'dress', main: '#c84b3e', second: '#f4ead6', accent: '#305c68', shoe: '#242022', scale: 0.89, wide: 0.86, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcHair: 'tousled', rcNoEar: true},
+  couple_m: {skin: '#edd0b6', hair: '#2a1f1a', hairStyle: 'part', outfit: 'vest', main: '#3a5d7c', second: '#f4ead6', accent: '#c84b3e', pants: '#2e3848', shoe: '#242022', scale: 0.92, wide: 0.90, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcHair: 'quiff', rcNoEar: true},
+  keeper: {skin: '#fdf9f6', hair: '#4a3628', hairStyle: 'part', hat: 'souwester', hatCol: '#d4ae48', hatBand: '#8b6d22', outfit: 'sweater', main: '#384f66', second: '#e4dac2', accent: '#c87c38', pants: '#463b30', shoe: '#262b26', scale: 0.96, wide: 0.94, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcNoEar: true},
 };
 
-// ---------- SHAPE language per character (see review_shape/SHAPE_GUIDE.md) ----------
-/** head: w/h = width/height factor, jaw = widening toward the chin (+) or egg-narrowing (-), sq = superellipse exponent (2 = ellipse,
- *  >2 = squarer jaw), sk = shear (head leans, asymmetry). body: lean = top shift (front view), belly = front bulge (side view).
- *  hat: tilt (rad, front view; + = clockwise on screen). */
+// ---------- SHAPE language per character (subtly asymmetrical tilted egg / rounded-bean craniums, never geometric circles) ----------
 type Shape = {w: number; h: number; jaw: number; sq: number; sk: number; lean: number; tilt: number};
-export const SHAPES: Record<Who, Shape> = {   // FACES: all heads are balls now (h:w 0.95-1.0, sq 2.0-2.45, widest at the cheeks)
-  goldman:    {w: 1.03, h: 0.97, jaw: 0.1, sq: 2.2, sk: 0.03, lean: 0.018, tilt: 0.1},       // dumpling, proud
-  woman:      {w: 1.00, h: 0.99, jaw: 0.0, sq: 2.00, sk: -0.01, lean: 0.01, tilt: -0.1},
-  man:        {w: 1.05, h: 0.97, jaw: 0.12, sq: 2.45, sk: 0.02, lean: 0.0, tilt: -0.13},     // squarish ball, strong
-  grandma:    {w: 1.02, h: 0.96, jaw: 0.14, sq: 2.05, sk: -0.02, lean: 0.022, tilt: 0.0},    // soft pear
-  youngman:   {w: 1.00, h: 1.00, jaw: 0.0, sq: 2.00, sk: -0.01, lean: 0.012, tilt: -0.1},
-  youngwoman: {w: 1.0, h: 0.99, jaw: -0.06, sq: 2.0, sk: -0.03, lean: 0.018, tilt: 0.0},     // round egg
-  shopper:    {w: 1.02, h: 0.98, jaw: 0.03, sq: 2.1, sk: 0.025, lean: 0.014, tilt: -0.16},   // round
-  shopper2:   {w: 1.01, h: 0.99, jaw: 0.0, sq: 2.02, sk: 0.01, lean: -0.01, tilt: 0.06},
-  kid:        {w: 1.01, h: 0.99, jaw: 0.0, sq: 2.00, sk: 0.01, lean: 0.0, tilt: -0.14},
-  magee:      {w: 1.00, h: 0.99, jaw: 0.0, sq: 2.00, sk: 0.01, lean: 0.014, tilt: 0.05},
-  preacher:   {w: 0.98, h: 1.0, jaw: -0.05, sq: 2.3, sk: 0.02, lean: -0.011, tilt: 0.0},     // narrowest ball, stiff
-  rancher:    {w: 1.05, h: 0.97, jaw: 0.14, sq: 2.45, sk: 0.03, lean: 0.018, tilt: 0.16},    // wide square jaw
-  cop:        {w: 1.00, h: 0.99, jaw: 0.0, sq: 2.00, sk: 0.0, lean: 0.0, tilt: 0.0},
-  gus:        {w: 1.0, h: 0.955, jaw: -0.03, sq: 2.2, sk: 0.04, lean: -0.022, tilt: 0.0},
-  marcel:     {w: 0.99, h: 0.96, jaw: -0.05, sq: 2.15, sk: 0.03, lean: 0.02, tilt: -0.08},
-  gaston:     {w: 1.04, h: 0.95, jaw: 0.12, sq: 2.35, sk: -0.02, lean: -0.02, tilt: 0.06},
-  tech:       {w: 1.04, h: 0.95, jaw: 0.11, sq: 2.24, sk: 0.045, lean: 0.028, tilt: -0.05},
-  soldier:    {w: 1.01, h: 0.96, jaw: 0.04, sq: 2.25, sk: 0.01, lean: 0.0, tilt: -0.05},
-  imogene:    {w: 0.99, h: 0.98, jaw: -0.04, sq: 2.1, sk: -0.03, lean: -0.014, tilt: 0.0},
-  hostess:    {w: 1.03, h: 0.96, jaw: 0.1, sq: 2.15, sk: 0.025, lean: 0.016, tilt: 0.12},
-  bride:      {w: 1.0, h: 0.98, jaw: -0.05, sq: 2.0, sk: -0.025, lean: 0.012, tilt: 0.0},
-  groom:      {w: 1.01, h: 0.97, jaw: 0.06, sq: 2.3, sk: 0.02, lean: 0.01, tilt: -0.08},
-  husband:    {w: 1.03, h: 0.97, jaw: 0.09, sq: 2.35, sk: -0.02, lean: -0.016, tilt: 0.12},
-  minister:   {w: 0.98, h: 1.0, jaw: -0.04, sq: 2.25, sk: 0.01, lean: 0.0, tilt: 0.0},
-  guest_f:    {w: 1.01, h: 0.97, jaw: 0.02, sq: 2.05, sk: 0.03, lean: 0.015, tilt: -0.15},
-  guest_m:    {w: 1.04, h: 0.97, jaw: 0.11, sq: 2.4, sk: 0.02, lean: -0.015, tilt: 0.1},
-  newsboy:    {w: 1.02, h: 0.97, jaw: 0.03, sq: 2.0, sk: -0.03, lean: 0.0, tilt: -0.2},
-  couple_f:   {w: 1.0, h: 0.98, jaw: -0.05, sq: 2.05, sk: -0.03, lean: 0.018, tilt: 0.0},
-  couple_m:   {w: 1.0, h: 0.97, jaw: 0.02, sq: 2.2, sk: 0.03, lean: -0.018, tilt: -0.16},
-  keeper:     {w: 1.02, h: 0.96, jaw: 0.08, sq: 2.25, sk: 0.025, lean: 0.014, tilt: -0.11},
+export const SHAPES: Record<Who, Shape> = {
+  goldman:    {w: 1.02, h: 1.04, jaw: 0.06,  sq: 2.24, sk: 0.038,  lean: 0.018,  tilt: 0.08},
+  woman:      {w: 0.97, h: 1.03, jaw: -0.05, sq: 2.12, sk: -0.032, lean: 0.012,  tilt: -0.07},
+  man:        {w: 1.04, h: 1.02, jaw: 0.08,  sq: 2.34, sk: 0.035,  lean: 0.010,  tilt: -0.09},
+  grandma:    {w: 1.01, h: 1.01, jaw: 0.07,  sq: 2.14, sk: -0.028, lean: 0.018,  tilt: 0.04},
+  youngman:   {w: 0.98, h: 1.05, jaw: -0.04, sq: 2.16, sk: 0.032,  lean: 0.014,  tilt: -0.08},
+  youngwoman: {w: 0.96, h: 1.04, jaw: -0.06, sq: 2.10, sk: -0.036, lean: 0.016,  tilt: 0.05},
+  shopper:    {w: 1.00, h: 1.03, jaw: 0.03,  sq: 2.16, sk: 0.028,  lean: 0.014,  tilt: -0.10},
+  shopper2:   {w: 1.03, h: 1.04, jaw: 0.07,  sq: 2.28, sk: 0.040,  lean: -0.014, tilt: 0.06},
+  kid:        {w: 1.02, h: 1.01, jaw: -0.03, sq: 2.10, sk: 0.024,  lean: 0.010,  tilt: -0.09},
+  magee:      {w: 0.99, h: 1.05, jaw: 0.05,  sq: 2.24, sk: 0.034,  lean: 0.014,  tilt: 0.05},
+  preacher:   {w: 0.96, h: 1.06, jaw: -0.05, sq: 2.30, sk: 0.026,  lean: -0.012, tilt: 0.03},
+  rancher:    {w: 1.04, h: 1.01, jaw: 0.08,  sq: 2.35, sk: 0.038,  lean: 0.016,  tilt: 0.10},
+  cop:        {w: 1.02, h: 1.03, jaw: 0.07,  sq: 2.28, sk: -0.026, lean: 0.010,  tilt: 0.04},
+  gus:        {w: 0.99, h: 1.02, jaw: -0.03, sq: 2.20, sk: 0.042,  lean: -0.020, tilt: 0.04},
+  marcel:     {w: 0.98, h: 1.04, jaw: -0.05, sq: 2.18, sk: 0.034,  lean: 0.018,  tilt: -0.06},
+  gaston:     {w: 1.04, h: 1.01, jaw: 0.08,  sq: 2.32, sk: -0.030, lean: -0.018, tilt: 0.06},
+  tech:       {w: 1.03, h: 1.01, jaw: 0.07,  sq: 2.24, sk: 0.044,  lean: 0.024,  tilt: -0.05},
+  soldier:    {w: 1.01, h: 1.03, jaw: 0.04,  sq: 2.25, sk: 0.024,  lean: 0.010,  tilt: -0.05},
+  imogene:    {w: 0.97, h: 1.04, jaw: -0.04, sq: 2.12, sk: -0.034, lean: -0.014, tilt: 0.03},
+  hostess:    {w: 1.02, h: 1.02, jaw: 0.06,  sq: 2.18, sk: 0.028,  lean: 0.016,  tilt: 0.08},
+  bride:      {w: 0.97, h: 1.04, jaw: -0.05, sq: 2.10, sk: -0.028, lean: 0.012,  tilt: 0.03},
+  groom:      {w: 1.00, h: 1.04, jaw: 0.05,  sq: 2.28, sk: 0.026,  lean: 0.010,  tilt: -0.06},
+  husband:    {w: 1.02, h: 1.03, jaw: 0.07,  sq: 2.32, sk: -0.026, lean: -0.016, tilt: 0.08},
+  minister:   {w: 0.97, h: 1.06, jaw: -0.04, sq: 2.25, sk: 0.024,  lean: 0.008,  tilt: 0.02},
+  guest_f:    {w: 0.98, h: 1.03, jaw: -0.03, sq: 2.12, sk: 0.032,  lean: 0.015,  tilt: -0.09},
+  guest_m:    {w: 1.03, h: 1.02, jaw: 0.07,  sq: 2.34, sk: 0.028,  lean: -0.015, tilt: 0.07},
+  newsboy:    {w: 1.01, h: 1.01, jaw: -0.02, sq: 2.10, sk: -0.032, lean: 0.008,  tilt: -0.12},
+  couple_f:   {w: 0.97, h: 1.04, jaw: -0.05, sq: 2.12, sk: -0.032, lean: 0.018,  tilt: 0.04},
+  couple_m:   {w: 0.99, h: 1.04, jaw: 0.03,  sq: 2.20, sk: 0.034,  lean: -0.018, tilt: -0.10},
+  keeper:     {w: 1.02, h: 1.02, jaw: 0.07,  sq: 2.25, sk: 0.028,  lean: 0.014,  tilt: -0.08},
 };
 type Pt = [number, number];
 /** filled brush stroke along a quadratic curve p0-c-p1 with width w0 -> wm (middle) -> w1 (pointed or blunt ends) */
@@ -168,19 +165,11 @@ function inkRing(g: G, pts: Pt[], who: Who) {
     let nx = b0[1] - a0[1], ny = -(b0[0] - a0[0]); const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l;
     if (nx * p[0] + ny * p[1] < 0) { nx = -nx; ny = -ny; }
     const a = Math.atan2(p[1], p[0]);
-    // Directional weight: thin (~5.5mm) on the front/facing side, thick (~19.5mm) on the back & bottom-back side
-    let w: number;
-    if (who === 'tech') {
-      // Facing side (+x in local space) = thin crisp border; back side (-x) = >2.5x thick bold border
-      const tBack = Math.max(0, Math.min(1, (-Math.cos(a - 0.18) + 1) * 0.5));
-      w = 0.0080 + 0.0105 * Math.pow(tBack, 1.25);
-    } else {
-      const dir = Math.cos(a - 0.55) * inkFlip;
-      const t = Math.max(0, Math.min(1, (dir + 1) * 0.5));
-      w = 0.0055 + 0.0072 * Math.pow(t, 1.35);
-    }
-    w *= 1 + 0.05 * Math.sin(5 * a + sd);
-    O.push([p[0] + nx * w * 0.65, p[1] + ny * w * 0.65]); I.push([p[0] - nx * w * 0.35, p[1] - ny * w * 0.35]);
+    // Crisp, even dark outline all around the head (subtle hand-drawn organic variation only)
+    const dir = Math.cos(a - 0.55) * inkFlip;
+    const t = Math.max(0, Math.min(1, (dir + 1) * 0.5));
+    const w = (0.0102 + 0.0024 * t) * (1 + 0.03 * Math.sin(5 * a + sd));
+    O.push([p[0] + nx * w * 0.55, p[1] + ny * w * 0.55]); I.push([p[0] - nx * w * 0.45, p[1] - ny * w * 0.45]);
   }
   g.beginPath(); g.moveTo(O[0][0], O[0][1]); for (let i = 1; i < n; i++) g.lineTo(O[i][0], O[i][1]); g.closePath();
   g.moveTo(I[n - 1][0], I[n - 1][1]); for (let i = n - 2; i >= 0; i--) g.lineTo(I[i][0], I[i][1]); g.closePath();
@@ -225,14 +214,14 @@ let rawInk = 0;                                   // >0: strokes are used as geo
 // HOOK: INK_W.ang is the heavy direction (deg, screen, y down, 0 = right, 90 = down). Textures are cached canvases, so it is a static
 // value (changing it per frame would re-rasterise every part); setInkFlip(dir) makes mirrored rigs (scale.x < 0) keep it in screen space.
 export const INK_W = {
-  ang: 55,          // heavy direction on screen (deg, y down)
-  min: 0.66,        // thin-side width  = min * lineWidth  (OUT 13.5 mm -> 8.9 mm = 1.7 % HW, renders ~2.1 % like RC)
-  max: 3.0,         // heavy-side width = max * lineWidth  (-> 40 mm = 7.7 % HW, RC lower-right 7.5-8 %)
-  c0: -0.1,         // profile: s = clamp((cos(d) - c0) / (1 - c0))^p  -> broad plateau right..bottom, falls off by ~150 deg from the peak
-  p: 0.8,
-  inner: 0.35,      // share of the width that lies INSIDE the path (the rest grows outward, like RC's drop under the fill)
-  under: 0.2,       // inkUnder seal stroke (x OUT)
-  strLo: 0.006, strHi: 0.0135,   // closed lines thinner than strLo stay uniform (buttons, seams); full contrast from strHi (silhouettes)
+  ang: 55,
+  min: 0.92,
+  max: 1.22,
+  c0: -0.1,
+  p: 1.0,
+  inner: 0.45,
+  under: 0.15,
+  strLo: 0.006, strHi: 0.0135,
 };
 let inkFlip = 1;
 /** LINE-AGENT: optional silhouette weight 0..1 per canvas point. Edges of a part that lie INSIDE another filled part (hair over the face)
@@ -393,13 +382,13 @@ export type InkFill = ReturnType<typeof primTex>;
 // SHAPE: limbs taper toward the extremity (thigh 32->28 mm, shin 28->23, upper arm 27->23, forearm 23->19); widths match at the joints
 const LIMB_W: Record<string, [number, number]> = {leg: [0.032, 0.028], shin: [0.028, 0.023], arm: [0.027, 0.023], fore: [0.023, 0.019], bigU: [0.095, 0.08], bigF: [0.082, 0.062],
   rcU: [0.012, 0.0105], rcF: [0.0105, 0.009], rcU2: [0.022, 0.0215], rcF2: [0.0215, 0.021], rcL: [0.025, 0.0245], rcS: [0.0245, 0.024]};
-const RC_INK = 0.0045;
+const RC_INK = 0.0055;
 export function limbTex(kind: 'arm' | 'fore' | 'leg' | 'shin' | 'bigU' | 'bigF' | 'rcU' | 'rcF' | 'rcL' | 'rcS', len: number, skin = '#f2d6bd'): InkFill {
   const [w, w1] = LIMB_W[kind];
   const col = kind === 'bigU' || kind === 'bigF' ? skin : LIMB;
   const ps: Prim[] = [{t: [0, 0, 0, len, w, w1]}];
   if (kind === 'bigU') ps.push({e: [0.012, len * 0.45, 0.058, 0.08, 0]});   // biceps bulge
-  const t = primTex(`limb:${kind}:${len.toFixed(3)}:${col}`, ps, col, kind.startsWith('rc') ? RC_INK : LIMB_INK, [-w, -w / 2, w + 0.06, len + w / 2], 900, false);   // LINE-AGENT: uniform stick ink
+  const t = primTex(`limb:${kind}:${len.toFixed(3)}:${col}`, ps, col, kind.startsWith('rc') ? RC_INK : LIMB_INK, [-w, -w / 2, w + 0.06, len + w / 2], 900, false);   // uniform stick ink
   if (kind === 'bigU') { // rolled cream sleeve over the shoulder end (drawn into the fill layer)
     const k2 = `limb:bigU:${len.toFixed(3)}:${col}:sleeve`;
     const f = t.fill; t.fill = mk(k2, f.w, f.h, f.ax, f.ay, 900, (g) => {
@@ -418,7 +407,7 @@ export function handTex(kind: HandK, big = false, skin = '#f2d6bd'): InkFill {
   if (kind === 'open') ps.push({e: [0, 0.018, r * 1.05, r * 1.3, 0]}, {e: [r * 0.95, 0.0, r * 0.38, r * 0.62, -0.7]});
   if (kind === 'point') ps.push({c: [0, 0.006, r]}, {k: [0, 0.01, 0, r + 0.05, r * 0.5]});
   if (kind === 'thumb') ps.push({c: [0, 0.008, r * 1.05]}, {k: [0, 0, 0, r + 0.035, r * 0.75]});
-  return primTex(`hand:${kind}:${big}:${col}`, ps, col, big ? 0.011 : LIMB_INK, [-r * 1.6, -r * 1.4, r * 1.6, r * 1.6 + 0.06]);
+  return primTex(`hand:${kind}:${big}:${col}`, ps, col, big ? 0.011 : LIMB_INK, [-r * 1.6, -r * 1.4, r * 1.6, r * 1.6 + 0.06], 900, false);
 }
 export function limbTexRC(kind: 'rcU' | 'rcF' | 'rcU2' | 'rcF2', len: number, bow: number): InkFill {
   const [w, w1] = LIMB_W[kind], N = 10, ps: Prim[] = [];
@@ -433,22 +422,23 @@ export function handTexRC(kind: HandK, nub = false): InkFill {
   if (kind === 'open') ps.push({e: [0, 0.008, r * 1.05, r * 1.35, 0]}, {t: [r * 0.6, 0.0, r * 1.7, -0.006, 0.006, 0.005]});
   if (kind === 'point') ps.push({c: [0, 0.004, r]}, {t: [0, 0.006, 0, 0.042, 0.007, 0.006]});
   if (kind === 'thumb') ps.push({c: [0, 0.004, r * 1.05]}, {t: [0, 0, 0, -0.03, 0.007, 0.006]});
-  return primTex(`handRC:${kind}`, ps, LIMB, RC_INK, [-0.03, -0.04, 0.03, 0.06]);
+  return primTex(`handRC:${kind}`, ps, LIMB, RC_INK, [-0.03, -0.04, 0.03, 0.06], 900, false);
 }
 function handTexRC4(kind: HandK): InkFill {
-  const r = 0.025, ps: Prim[] = [{c: [0, 0.012, r]}];
-  if (kind === 'open') ps.push({t: [r * 0.6, 0.004, r * 1.5, -0.008, 0.012, 0.01]});
-  if (kind === 'point') ps.push({t: [0, 0.02, 0, 0.07, 0.012, 0.01]});
-  if (kind === 'thumb') ps.push({t: [0, 0, 0, -0.04, 0.012, 0.01]});
-  return primTex(`handRC4:${kind}`, ps, LIMB, RC_INK, [-0.05, -0.05, 0.05, 0.09]);
+  const r = 0.024, ps: Prim[] = [{c: [0, 0.011, r]}];
+  if (kind === 'open') ps.push({t: [r * 0.58, 0.004, r * 1.45, -0.008, 0.0115, 0.0095]});
+  if (kind === 'point') ps.push({t: [0, 0.018, 0, 0.066, 0.0115, 0.0095]});
+  if (kind === 'thumb') ps.push({t: [0, 0, 0, -0.038, 0.0115, 0.0095]});
+  return primTex(`handRC4:${kind}`, ps, LIMB, RC_INK, [-0.05, -0.05, 0.05, 0.09], 900, false);
 }
 export function footTexRC(): InkFill {
-  const w = LIMB_W.rcS[1], ps: Prim[] = [{t: [0, -0.012, 0, 0.012, w, w]}, {t: [-0.006, 0.014, 0.085, 0.018, w, w * 0.95]}];
-  return primTex('footRC4', ps, LIMB, RC_INK, [-0.03, -0.03, 0.11, 0.04]);
+  const w = LIMB_W.rcS[1], ps: Prim[] = [{t: [0, -0.012, 0, 0.012, w, w]}, {t: [-0.006, 0.014, 0.088, 0.017, w, w * 0.94]}];
+  return primTex('footRC4', ps, LIMB, RC_INK, [-0.03, -0.03, 0.115, 0.042], 900, false);
 }
-export function stubTexRC(dx: number, dy: number): InkFill {
-  const w = LIMB_W.rcU[0], ps: Prim[] = [{t: [0, 0, dx, dy, w * 0.9, w]}];
-  return primTex(`stubRC:${dx.toFixed(3)}:${dy.toFixed(3)}`, ps, LIMB, RC_INK, [Math.min(0, dx) - w, -w, Math.max(0, dx) + w, dy + w], 900, false);
+export function stubTexRC(dx: number, dy: number, thick = false): InkFill {
+  const w = thick ? LIMB_W.rcU2[0] : LIMB_W.rcU[0];
+  const ps: Prim[] = [{t: [0, 0, dx, dy, w * 0.94, w]}];
+  return primTex(`stubRC:${dx.toFixed(3)}:${dy.toFixed(3)}:${thick ? '2' : '1'}`, ps, LIMB, RC_INK, [Math.min(0, dx) - w, -w, Math.max(0, dx) + w, dy + w], 900, false);
 }
 /** shoe at the ankle; side view points to +x. SHAPE: a wedge - square heel, tapered toe that tips up (was an ellipse) */
 export function footTex(view: View, col: string, small = false): InkFill {
@@ -485,9 +475,9 @@ export function sackFor(who: Who, view: View): Sack {
   if (L.rcBody) {
     const k = side ? 0.8 : 1;
     if (L.outfit === 'gown' || L.outfit === 'bride') {
-      return {t: 0.146 * k, m: 0.184 * k, my: 0.68, b: 0.196 * k, us: 0.08, ub: 0.05, hem: 0.014, lean: ln, fr, bk, ...(side ? {} : L.rcSack)};
+      return {t: 0.140 * k, m: 0.174 * k, my: 0.66, b: 0.184 * k, us: 0.08, ub: 0.05, hem: 0.012, lean: ln, fr, bk, ...(side ? {} : L.rcSack)};
     }
-    return {t: 0.159 * k, m: 0.187 * k, my: 0.6, b: 0.175 * k, us: 0.07, ub: 0.17, hem: 0.004, lean: ln, fr, bk, ...(side ? {} : L.rcSack)};
+    return {t: 0.145 * k, m: 0.172 * k, my: 0.60, b: 0.160 * k, us: 0.08, ub: 0.17, hem: 0.004, lean: ln, fr, bk, ...(side ? {} : L.rcSack)};
   }
   switch (L.outfit) {
     case 'suit': return {t: wt / 2, m: wb / 2 * 1.04, my: 0.6, b: wb / 2 * 0.95, us: 0.2, ub: 0.07, hem: 0.006, lean: ln, fr, bk};
@@ -504,15 +494,17 @@ export function bodyEdgeX(who: Who, y: number) {
   for (let i = 0; i < N; i++) { const a = pts[i], b = pts[i + 1]; if (-y >= a[1] && -y <= b[1]) return a[0] + (b[0] - a[0]) * ((-y - a[1]) / ((b[1] - a[1]) || 1)); }
   return pts[0][0];
 }
-export function bodyTex(who: Who, view: View, gloss: -1 | 0 | 1 = 0): PartTex {
+export function bodyTex(who: Who, view: View, gloss: -1 | 0 | 1 = 0, colorOverride?: string): PartTex {
   const L = LOOKS[who], {wt, wb} = bodyDims(L, view), top = -SK.TOP, bot = SK.BOT, W = Math.max(wt, wb) * 1.3 + 0.1;
   const pts = sackPts(top, bot, sackFor(who, view));
   if (!L.rcBody) gloss = 0;
-  return mk(`body:${who}:${view}${gloss ? ':g' + gloss : ''}`, W, SK.TOP + SK.BOT + 0.1, W / 2, SK.TOP + 0.04, 900, (g) => {
+  const mainCol = colorOverride || L.main;
+  const cKey = colorOverride ? `:c${colorOverride.replace('#', '')}` : '';
+  return mk(`body:${who}:${view}${gloss ? ':g' + gloss : ''}${cKey}`, W, SK.TOP + SK.BOT + 0.1, W / 2, SK.TOP + 0.04, 900, (g) => {
     const P = () => poly(g, pts);
     inkUnder(g, P);
     const side = view === 'side', back = view === 'back', fx = side ? 1 : 0; // fx: details shift to the front edge in side view
-    g.beginPath(); P(); g.fillStyle = L.main; g.fill();
+    g.beginPath(); P(); g.fillStyle = mainCol; g.fill();
     g.save(); g.beginPath(); P(); g.clip();
     if (who === 'tech') {
       const bgr = g.createLinearGradient(W * 0.45, top, -W * 0.45, bot);
@@ -813,9 +805,9 @@ function hairSideBack(g: G, L: Look, rx: number, ry: number, view: View) {
 }
 type HairVol = {V: number; c: number; side: number; n: number; L: number; tip: number; spike: boolean; fringe: 'part' | 'quiff' | 'bangs'};
 const HAIR_VOL: Record<NonNullable<Look['rcHair']>, HairVol> = {
-  swoop: {V: 0.3, c: 0.62, side: 0.05, n: 6, L: 0.05, tip: 0.8, spike: false, fringe: 'part'},
-  quiff: {V: 0.44, c: 0.58, side: 0.035, n: 4, L: 0.04, tip: 0.7, spike: false, fringe: 'quiff'},
-  tousled: {V: 0.24, c: 0.5, side: 0.06, n: 9, L: 0.085, tip: 0.55, spike: true, fringe: 'bangs'},
+  swoop: {V: 0.22, c: 0.60, side: 0.045, n: 5, L: 0.042, tip: 0.78, spike: false, fringe: 'part'},
+  quiff: {V: 0.31, c: 0.56, side: 0.035, n: 4, L: 0.038, tip: 0.70, spike: false, fringe: 'quiff'},
+  tousled: {V: 0.20, c: 0.52, side: 0.055, n: 7, L: 0.064, tip: 0.56, spike: true, fringe: 'bangs'},
 };
 const mixHex = (a: string, b: string, t: number) => '#' + new THREE.Color(a).lerp(new THREE.Color(b), t).getHexString();
 function volHair(g: G, L: Look, view: View, rx: number, ry: number, hp: Pt[]) {
@@ -1267,7 +1259,7 @@ export type Vis = 'M' | 'A' | 'E' | 'O';
 const EX = 0.075;   // eye half spacing
 /** q = pupil offset step (-2..2, toward the gaze target) for eyes that have whites; black-oval eyes move as a whole (rig) */
 export function eyesTex(k: EyeK, q = 0, rc = false): PartTex {
-  if (rc && k !== 'happy' && k !== 'closed' && k !== 'blink') return eyesTexRC4(k);
+  if (rc && k !== 'happy' && k !== 'closed' && k !== 'blink') return eyesTexRC4(k, q);
   q = Math.max(-2, Math.min(2, Math.round(q))); const px = q * 0.0085;
   return mk(`eyes:${k}:${q}`, 0.32, 0.16, 0.16, 0.08, 1300, (g) => {
     for (const s of [-1, 1]) {
@@ -1291,19 +1283,35 @@ export function eyesTex(k: EyeK, q = 0, rc = false): PartTex {
     }
   });
 }
-function eyesTexRC4(k: EyeK): PartTex {
-  return mk(`eyesRC4:${k}`, 0.34, 0.16, 0.17, 0.08, 1300, (g) => {
+function eyesTexRC4(k: EyeK, q = 0): PartTex {
+  const qq = Math.max(-2, Math.min(2, Math.round(q)));
+  const px = qq * 0.0075;
+  return mk(`eyesRC4v2:${k}:${qq}`, 0.34, 0.16, 0.17, 0.08, 1300, (g) => {
     for (const s of [-1, 1]) {
-      const x = s * 0.083; let kk = k;
+      const x = s * 0.082; let kk = k;
       if (k === 'wink') kk = s > 0 ? 'happy' : 'lid';
-      if (kk === 'happy') { brush(g, [x - 0.03, 0.03], [x, -0.012], [x + 0.03, 0.03], 0.005, 0.015, 0.005); continue; }
+      if (kk === 'happy') { brush(g, [x - 0.03, 0.026], [x, -0.014], [x + 0.03, 0.026], 0.005, 0.014, 0.005); continue; }
       g.beginPath();
-      if (kk === 'wide') { ell(g, x, 0.024, 0.03, 0.04); g.fillStyle = INK; g.fill(); continue; }
-      if (kk === 'dot') { ell(g, x, 0.024, 0.024, 0.032); g.fillStyle = INK; g.fill(); continue; }
-      g.save(); g.beginPath(); g.moveTo(x - 0.06, -0.006 + s * 0.002); g.lineTo(x + 0.06, -0.006 - s * 0.002); g.lineTo(x + 0.06, 0.07); g.lineTo(x - 0.06, 0.07); g.closePath(); g.clip();
-      g.beginPath(); ell(g, x, 0.012, 0.029, 0.042); g.fillStyle = INK; g.fill(); g.restore();
-      brush(g, [x - s * 0.05, -0.008], [x, -0.0075], [x + s * 0.05, -0.0045], 0.01, 0.013, 0.005);
-      if (kk === 'tired') { g.beginPath(); g.arc(x, 0.03, 0.034, Math.PI * 0.2, Math.PI * 0.8); g.lineWidth = 0.004; g.strokeStyle = 'rgba(36,23,38,.6)'; g.stroke(); }
+      if (kk === 'wide') {
+        // Widened crisp sclera + dark ink outline + expressive pupil for shock/surprised/worried/grin
+        ell(g, x, 0.014, 0.034, 0.042);
+        fillInk(g, '#ffffff', 0.0085);
+        g.beginPath(); ell(g, x + px, 0.016, 0.0135, 0.0165); g.fillStyle = INK; g.fill();
+        g.beginPath(); g.arc(x + px - 0.0045, 0.010, 0.0042, 0, 7); g.fillStyle = '#ffffff'; g.fill();
+        continue;
+      }
+      if (kk === 'dot') {
+        ell(g, x, 0.018, 0.023, 0.033); g.fillStyle = INK; g.fill();
+        g.beginPath(); g.arc(x - 0.006, 0.006, 0.0052, 0, 7); g.fillStyle = '#ffffff'; g.fill();
+        continue;
+      }
+      // Tall crisp oval eyes with slanted flat upper lid for deadpan / annoyed / half / tired
+      g.save(); g.beginPath(); g.moveTo(x - 0.06, -0.006 + s * 0.0025); g.lineTo(x + 0.06, -0.006 - s * 0.0025); g.lineTo(x + 0.06, 0.07); g.lineTo(x - 0.06, 0.07); g.closePath(); g.clip();
+      g.beginPath(); ell(g, x, 0.012, 0.027, 0.040); g.fillStyle = INK; g.fill();
+      g.beginPath(); g.arc(x - 0.007, 0.006, 0.0045, 0, 7); g.fillStyle = 'rgba(255,255,255,0.82)'; g.fill();
+      g.restore();
+      brush(g, [x - s * 0.046, -0.0085], [x, -0.0075], [x + s * 0.046, -0.0045], 0.0095, 0.0125, 0.005);
+      if (kk === 'tired') { g.beginPath(); g.arc(x, 0.028, 0.032, Math.PI * 0.2, Math.PI * 0.8); g.lineWidth = 0.0045; g.strokeStyle = 'rgba(36,32,34,.58)'; g.stroke(); }
     }
   });
 }

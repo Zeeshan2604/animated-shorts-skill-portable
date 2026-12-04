@@ -86,43 +86,55 @@ const armIK = (tx: number, ty: number, bend: 1 | -1, side: View = 'front'): Arm 
 };
 const HIP_HAND: Arm = armIK(0.2, 0.03, 1);
 
-function legSide(ph: number, amp: number, knee = 0.9): Leg {
-  const th = amp * Math.sin(ph), sw = pos(Math.cos(ph));
-  return [th, -(0.05 + knee * sw * sw), -0.45 * pos(-Math.sin(ph)) * pos(Math.cos(ph) + 0.2), 0];
+function legSide(ph: number, amp: number, knee = 0.96): Leg {
+  const s = Math.sin(ph), c = Math.cos(ph), sw = pos(c), st = pos(-c);
+  const heel = Math.pow(pos(s), 2) * (1 - sw) * (1 - st * 0.7);
+  const push = Math.pow(pos(-s), 2) * (1 - sw * 0.6);
+  const kneeRot = -(0.05 + knee * Math.pow(sw, 1.65) + 0.11 * heel + 0.22 * push);
+  const ankle = 0.24 * heel - 0.36 * push * pos(c + 0.35);
+  return [amp * s, kneeRot, ankle, 0];
 }
-const legFront = (ph: number, lift = 0.3): Leg => [0.035, 0, 0, lift * Math.pow(pos(Math.cos(ph)), 2)];
+const legFront = (ph: number, lift = 0.76): Leg => {
+  const sw = Math.pow(pos(Math.cos(ph)), 1.6);
+  return [0.035 + lift * 0.56 * sw, -(0.04 + lift * sw), -0.14 * sw, 0];
+};
 
 function idle(c: Ctx): Pose {
   const p = base(), t = c.t, s = c.s;
   const br = Math.sin((TAU * t) / 3.3 + s), ws = Math.sin((TAU * t) / 6.4 + s * 2.3);
   p.tsy = 1 + 0.014 * br; p.sh = 0.005 * br; p.hy = 0.004 * br;
-  p.x = 0.01 * ws; p.tilt = -0.02 * ws; p.hd = 0.03 * Math.sin((TAU * t) / 4.7 + s * 1.7) + 0.02 * ws;
-  const la = Math.sin((TAU * t) / 3.3 + s - 0.7);           // arms follow the breath with a lag
+  p.x = 0.012 * ws; p.tilt = -0.022 * ws; p.hd = 0.03 * Math.sin((TAU * t) / 4.7 + s * 1.7) + 0.02 * ws;
+  const la = Math.sin((TAU * t) / 3.3 + s - 0.7);
   p.aL = [0.09 + 0.02 * la, 0.08 + 0.02 * la, 0]; p.aR = [0.09 + 0.02 * la, 0.08 + 0.02 * la, 0];
-  p.lL = [0.035, 0, 0, 0.035 * pos(ws)]; p.lR = [0.035, 0, 0, 0.035 * pos(-ws)];
-  if (c.view === 'side') { p.lL = [0.06, -0.06, 0, 0]; p.lR = [-0.05 + 0.02 * ws, -0.04, 0, 0]; p.aL = [-0.08, 0.15, 0]; p.aR = [0.06 + 0.02 * la, 0.18, 0]; }
-  const g = Math.floor((c.f + s * 40) / 70); p.look = (hash(g + s) - 0.5) * 0.8 * (hash(g * 3 + s) > 0.5 ? 1 : 0);   // occasional glances
+  p.lL = [0.035 + 0.03 * pos(ws), -0.06 * pos(ws), 0, 0]; p.lR = [0.035 + 0.03 * pos(-ws), -0.06 * pos(-ws), 0, 0];
+  if (c.view === 'side') { p.lL = [0.06, -0.06, 0, 0]; p.lR = [-0.05 + 0.02 * ws, -0.05, 0, 0]; p.aL = [-0.08, 0.15, 0]; p.aR = [0.06 + 0.02 * la, 0.18, 0]; }
+  const g = Math.floor((c.f + s * 40) / 70); p.look = (hash(g + s) - 0.5) * 0.8 * (hash(g * 3 + s) > 0.5 ? 1 : 0);
   p.blink = blinkAt(c.f, s);
   return p;
 }
 function walk(c: Ctx, amp = 1, pace = c.pace): Pose {
-  const p = idle(c), ph = TAU * pace * c.t + c.s * 2;
+  const p = idle(c), ph = TAU * pace * c.t + c.s * 2, dph = (TAU * pace) / 30;
   p.look = 0;
   if (c.view === 'side') {
-    p.lR = legSide(ph, 0.44 * amp); p.lL = legSide(ph + Math.PI, 0.44 * amp);
-    p.aR = [-0.55 * amp * Math.sin(ph - 0.3), 0.18 + 0.45 * pos(-Math.sin(ph - 0.7)), 0];
-    p.aL = [0.55 * amp * Math.sin(ph - 0.3), 0.18 + 0.45 * pos(Math.sin(ph - 0.7)), 0];
-    p.lean = 0.06 * amp; p.hd = -0.035 * Math.sin(2 * ph - 0.9);
+    p.lR = legSide(ph, 0.44 * amp, 0.96); p.lL = legSide(ph + Math.PI, 0.44 * amp, 0.96);
+    p.aR = [-0.54 * amp * Math.sin(ph - 0.25), 0.22 + 0.44 * pos(-Math.sin(ph - 0.72)), 0];
+    p.aL = [0.54 * amp * Math.sin(ph - 0.25), 0.22 + 0.44 * pos(Math.sin(ph - 0.72)), 0];
+    p.lean = 0.065 * amp; p.hd = -0.038 * amp * Math.sin(2 * ph - 0.95);
   } else {
-    p.lR = legFront(ph, 0.3 * amp); p.lL = legFront(ph + Math.PI, 0.3 * amp);
-    p.x = 0.018 * Math.sin(ph); p.tilt = -0.035 * Math.sin(ph);
-    p.aR = [0.12 + 0.07 * Math.sin(ph - 0.3), 0.22 + 0.18 * Math.sin(ph + 0.2), 0]; p.aL = [0.12 - 0.07 * Math.sin(ph - 0.3), 0.22 - 0.18 * Math.sin(ph + 0.2), 0];
-    p.hd = 0.045 * Math.sin(ph - 0.6);
+    p.lR = legFront(ph, 0.76 * amp); p.lL = legFront(ph + Math.PI, 0.76 * amp);
+    p.aR = [0.12 + 0.08 * amp * Math.sin(ph - 0.3), 0.22 + 0.20 * amp * Math.sin(ph + 0.2), 0];
+    p.aL = [0.12 - 0.08 * amp * Math.sin(ph - 0.3), 0.22 - 0.20 * amp * Math.sin(ph + 0.2), 0];
+    p.hd = 0.045 * amp * Math.sin(ph - 0.6);
   }
-  p.y = 0.014 * amp * pos(Math.cos(2 * ph));           // spring at the passing position
-  p.hat = 0.012 * Math.sin(2 * ph - 1.5);             // hat lags the head bob (follow-through)
-  p.hy = -0.006 * Math.cos(2 * ph - 0.8);
-  p.tsy = 1 + 0.018 * Math.cos(2 * ph + 0.4);
+  const contact = Math.pow(Math.abs(Math.sin(ph)), 2.2), passing = Math.pow(Math.abs(Math.cos(ph)), 2.0);
+  const phLag = ph - 2 * dph;
+  p.y = amp * (0.015 * passing - 0.018 * contact);
+  p.sq = 1 - 0.04 * amp * contact + 0.012 * amp * passing;
+  p.x = (c.view === 'side' ? 0.008 : 0.024) * amp * Math.sin(ph);
+  p.tilt = (c.view === 'side' ? -0.014 : -0.044) * amp * Math.sin(ph);
+  p.hat = amp * (0.012 * Math.pow(Math.abs(Math.cos(phLag)), 2) - 0.011 * Math.pow(Math.abs(Math.sin(phLag)), 2));
+  p.hy = amp * (0.009 * Math.pow(Math.abs(Math.cos(phLag)), 2) - 0.010 * Math.pow(Math.abs(Math.sin(phLag)), 2));
+  p.tsy = 1 + 0.018 * amp * Math.cos(2 * ph + 0.35);
   return p;
 }
 const ACTS: Record<ActName, (c: Ctx) => Pose> = {
@@ -146,7 +158,10 @@ const ACTS: Record<ActName, (c: Ctx) => Pose> = {
     const g0 = G[Math.floor(hash(bi - 1 + c.s) * G.length)], g1 = G[Math.floor(hash(bi + c.s) * G.length)], e = backOut(bt * 2.4);
     p.aR = [lerp(g0[0], g1[0], e), lerp(g0[1], g1[1], e), 0.25]; p.hR = 'open';
     const h2 = Math.sin(q * 0.11); p.aL = h2 > 0.3 ? HIP_HAND : [0.2 + 0.15 * pos(Math.sin(q * 0.17)), 0.6 + 0.6 * pos(Math.sin(q * 0.17)), 0]; p.hL = h2 > 0.3 ? 'fist' : 'open';
-    p.lean = 0; p.tilt += 0.02 * Math.sin(q * 0.09);
+    const sh = Math.sin(q * 0.065), beat = Math.pow(pos(Math.sin(q * 0.21 + 0.4)), 3), br = Math.sin((TAU * c.t) / 2.8 + c.s);
+    p.lean = 0.015 * Math.sin(q * 0.09); p.x = 0.022 * sh; p.tilt = -0.036 * sh + 0.015 * Math.sin(q * 0.13);
+    p.tsy = 1 + 0.020 * br + 0.014 * beat; p.sq = 1 - 0.016 * beat; p.hd += 0.048 * beat - 0.018 * sh; p.hy += -0.008 * beat + 0.004 * br;
+    if (c.view !== 'side') { p.lL = [0.045 + 0.05 * pos(sh), -0.11 * pos(sh), 0, 0]; p.lR = [0.045 + 0.05 * pos(-sh), -0.11 * pos(-sh), 0, 0]; }
     return p;
   },
   push: (c) => {
@@ -456,7 +471,7 @@ function applyGrip(p: Pose, c: PersonP, view: View, dir: number, cam: THREE.Vect
  *  same point as camera.charPts basket) below 2 cm, the carrying arm bends (2-bone IK) to lift the hand just enough. */
 function applyCarry(p: Pose, c: PersonP, view: View, S: number) {
   const side = view === 'side', sy = S * p.sq, tr = -p.lean + p.tilt;
-  const drop = (l: Leg) => SK.T * (1 - l[3]) * Math.cos(l[0]) + SK.S * Math.cos(l[0] + l[1]) + SK.FH;
+  const drop = (l: Leg) => SK.T * Math.cos(l[0]) + SK.S * Math.cos(l[0] + l[1]) + SK.FH;
   const hipY = Math.max(drop(p.lL), drop(p.lR)) + p.y;
   const rot = (x: number, y: number, a: number): [number, number] => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
   const shx = side ? 0.02 : SK.SX, shY = SK.SY * p.tsy + p.sh, a = p.aR, st = p.stR;
@@ -490,9 +505,8 @@ export function computePose(c: PersonP, f: number, view: View, dir: number, cam?
   if (c.talk) { p.vis = viseme(f, s); p.hd += 0.03 * Math.sin(f * 0.37 + s); p.hy += 0.005 * Math.abs(Math.sin(f * 0.5 + s)); p.brow += 0.012 * Math.pow(pos(Math.sin(f * 0.21 + s)), 3); }
   if (c.hold && cam) applyGrip(p, c, view, dir, cam, L.scale ?? 1);
   if (c.basket && !c.hold) applyCarry(p, c, view, L.scale ?? 1);
-  if (c.sit) { if (view === 'side') { p.lL = c.inCar ? [1.45, -1.25, 0, 0] : [-1.45, 1.4, 0, 0]; p.lR = c.inCar ? [1.38, -1.2, 0, 0] : [-1.4, 1.35, 0, 0]; } else { p.lL = [0.14, 0, 0, 0.84]; p.lR = [0.14, 0, 0, 0.84]; }
-    // FACES: hips stay on the chair seat (0.5 m) with the short legs dangling, independent of leg length
-    const dr = (l: Leg) => SK.T * (1 - l[3]) * Math.cos(l[0]) + SK.S * Math.cos(l[0] + l[1]) + SK.FH; p.y += SEAT_HIP - Math.max(dr(p.lL), dr(p.lR)); }
+  if (c.sit) { if (view === 'side') { p.lL = c.inCar ? [1.45, -1.25, 0, 0] : [-1.45, 1.4, 0, 0]; p.lR = c.inCar ? [1.38, -1.2, 0, 0] : [-1.4, 1.35, 0, 0]; } else { p.lL = [0.54, -0.96, 0.22, 0]; p.lR = [0.54, -0.96, 0.22, 0]; }
+    const dr = (l: Leg) => SK.T * Math.cos(l[0]) + SK.S * Math.cos(l[0] + l[1]) + SK.FH; p.y += SEAT_HIP - Math.max(dr(p.lL), dr(p.lR)); }
   // FACES: gaze -> pupils + 3/4 turn + head roll (RC: 7/10 faces look off-lens toward the partner/object, heads tilt 5-15 deg)
   if (view !== 'side') {
     let g: number | null = null;
@@ -584,13 +598,13 @@ export const Character: React.FC<{c: PersonP; f: number; cam: THREE.Vector3; vel
   const mK = rcF ? (stroke ? 1.5 : 0.85) : 1;
   const eyeK = p.blink && ex.e !== 'closed' && ex.e !== 'happy' ? (ex.e === 'wink' ? 'wink' : 'blink') : ex.e;
   // ---- ground solve: the lower foot stays on the floor
-  const drop = (l: Leg) => SK.T * (1 - l[3]) * Math.cos(l[0]) + SK.S * Math.cos(l[0] + l[1]) + SK.FH;
+  const drop = (l: Leg) => SK.T * Math.cos(l[0]) + SK.S * Math.cos(l[0] + l[1]) + SK.FH;
   const hipY = Math.max(drop(p.lL), drop(p.lR)) + p.y + (c.climbY ?? 0);
   const torsoRot = -p.lean + p.tilt;
   const leg = (l: Leg, s: number, x: number, z: number, far: boolean) => (
     <group position={[x, 0, z]} rotation={[0, 0, s * l[0]]}>
-      <IF t={thigh} sy={1 - l[3]} far={far} />
-      <group position={[0, -SK.T * (1 - l[3]), 0]} rotation={[0, 0, s * l[1]]}>
+      <IF t={thigh} sy={1} far={far} />
+      <group position={[0, -SK.T, 0]} rotation={[0, 0, s * l[1]]}>
         <IF t={shin} far={far} />
         <group position={[0, -SK.S, 0]} rotation={[0, 0, -s * (l[0] + l[1]) + s * l[2]]}><IF t={foot} far={far} z={0.0002} /></group>
       </group>
