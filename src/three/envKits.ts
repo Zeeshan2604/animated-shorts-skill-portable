@@ -69,23 +69,28 @@ function makeWetNeonAsphaltTexture(maxAniso: number): THREE.CanvasTexture {
     g.fillRect(px - 100, py - 100, 200, 200);
   }
 
-  // Vivid vertical wet neon light reflection streaks (magenta, cyan, golden yellow, warm amber)
+  // Soft feathered wet neon reflection pools (no hard-edged stripes)
   const streaks = [
-    { x: 180, w: 68, col: 'rgba(255, 66, 175, 0.44)' },
-    { x: 260, w: 46, col: 'rgba(255, 224, 92, 0.38)' },
-    { x: 370, w: 72, col: 'rgba(60, 220, 255, 0.42)' },
-    { x: 490, w: 92, col: 'rgba(255, 194, 118, 0.36)' },
-    { x: 640, w: 60, col: 'rgba(255, 76, 165, 0.45)' },
-    { x: 740, w: 54, col: 'rgba(84, 215, 255, 0.36)' },
-    { x: 855, w: 70, col: 'rgba(255, 128, 72, 0.38)' },
+    { x: 180, rx: 75, col: 'rgba(255, 66, 175, 0.28)' },
+    { x: 290, rx: 60, col: 'rgba(255, 210, 92, 0.22)' },
+    { x: 410, rx: 85, col: 'rgba(60, 210, 255, 0.26)' },
+    { x: 560, rx: 95, col: 'rgba(255, 184, 110, 0.22)' },
+    { x: 700, rx: 75, col: 'rgba(255, 76, 165, 0.28)' },
+    { x: 840, rx: 80, col: 'rgba(84, 215, 255, 0.24)' },
   ];
   for (const s of streaks) {
-    const sg = g.createLinearGradient(0, 15, 0, 490);
-    sg.addColorStop(0, s.col);
-    sg.addColorStop(0.5, s.col.replace(/0\.\d+/, '0.18'));
-    sg.addColorStop(1, 'rgba(0,0,0,0)');
-    g.fillStyle = sg;
-    g.fillRect(s.x - s.w / 2, 10, s.w, 480);
+    g.save();
+    g.translate(s.x, 220);
+    g.scale(1, 2.6);
+    const rg = g.createRadialGradient(0, 0, 4, 0, 0, s.rx);
+    rg.addColorStop(0, s.col);
+    rg.addColorStop(0.55, s.col.replace(/0\.\d+/, '0.10'));
+    rg.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = rg;
+    g.beginPath();
+    g.arc(0, 0, s.rx, 0, Math.PI * 2);
+    g.fill();
+    g.restore();
   }
 
   // Crisp street lane dashes & crosswalk hints
@@ -1219,11 +1224,11 @@ function buildTokyoAlleyAndStreet(maxAniso: number): THREE.Group {
       aoMap: asphaltMaps.aoMap,
       aoMapIntensity: 0.32,
       color: 0xffffff,
-      roughness: 0.28,
-      metalness: 0.12,
-      clearcoat: 0.65,
-      clearcoatRoughness: 0.22,
-      envMapIntensity: 0.95,
+      roughness: 0.16,
+      metalness: 0.15,
+      clearcoat: 0.92,
+      clearcoatRoughness: 0.10,
+      envMapIntensity: 1.35,
     }),
   );
   wetRoad.rotation.x = -Math.PI / 2;
