@@ -318,19 +318,24 @@ export const ScriptPanel: React.FC<ScriptPanelProps> = ({
         </div>
       </section>
 
-      {/* 20-Character Cast Library */}
+      {/* Cast Library: two character families */}
       <section className="space-y-2.5 border-t border-[#1E2736] pt-4">
         <div className="flex items-center justify-between">
           <h3 className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
             <Users className="h-3.5 w-3.5 text-slate-400" />
-            <span>Cast Library (20 Ready Characters)</span>
+            <span>Cast Library ({characters.length} Ready Characters)</span>
           </h3>
           <span className="text-xs text-slate-400 tabular-nums">
             {cast.length} cast
           </span>
         </div>
+        {(['stick', 'hose'] as const).map((family) => (
+        <div key={family} className="space-y-1.5">
+        <div className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
+          {family === 'stick' ? 'Stick family (ball heads, stick limbs)' : 'Hose family (rubber-hose cartoon)'}
+        </div>
         <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-          {characters.map((ch) => {
+          {characters.filter((ch) => (ch.family ?? 'stick') === family).map((ch) => {
             const active = cast.includes(ch.id);
             return (
               <button
@@ -359,6 +364,8 @@ export const ScriptPanel: React.FC<ScriptPanelProps> = ({
             );
           })}
         </div>
+        </div>
+        ))}
       </section>
     </div>
   );

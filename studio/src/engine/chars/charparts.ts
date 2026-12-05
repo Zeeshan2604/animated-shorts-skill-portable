@@ -2,6 +2,8 @@
 // texture (cached by key) and mounted on an alpha-tested plane by rig.tsx. Units are metres; canvas drawings use a
 // y-DOWN frame whose origin is the part's pivot (anchor).
 import * as THREE from 'three';
+import type {HoseWho} from '../chars_hose/cast';
+import {HOSE_PROXY_LOOKS, HOSE_PROXY_SHAPES} from '../chars_hose/proxy';
 export const INK = '#241726';
 
 // ---------- skeleton (metres, adult, before Look.scale) ----------
@@ -32,7 +34,8 @@ export type Who = 'goldman' | 'woman' | 'man' | 'grandma' | 'youngman' | 'youngw
   | 'nurse' | 'teacher' | 'banker' | 'oldman' | 'paperboy' | 'mechanic' | 'baker'   // + 7 added for the free kit (20 total)
   | 'gus'   // modern homeowner (youngman, no hat, side part, teal sweater vest)
   | 'marcel' | 'gaston' | 'soldier'   // 1810 French camp cast (can opener story)
-  | 'imogene' | 'hostess' | 'bride' | 'groom' | 'husband' | 'minister' | 'guest_f' | 'guest_m' | 'newsboy' | 'couple_f' | 'couple_m' | 'tech' | 'keeper';   // 1910 Cincinnati Kiss Ban cast
+  | 'imogene' | 'hostess' | 'bride' | 'groom' | 'husband' | 'minister' | 'guest_f' | 'guest_m' | 'newsboy' | 'couple_f' | 'couple_m' | 'tech' | 'keeper'   // 1910 Cincinnati Kiss Ban cast
+  | HoseWho;   // rubber-hose family (chars_hose): rendered by HoseCharacter, stick stand-in entries below
 export type View = 'front' | 'side' | 'back';
 type HairStyle = 'part' | 'bob' | 'bun' | 'slick' | 'kid' | 'wave';
 type HatKind = 'fedora' | 'cloche' | 'cap' | 'boater' | 'shako' | 'toque' | 'tophat' | 'picture' | 'veil' | 'hardhat' | 'souwester';
@@ -102,6 +105,7 @@ export const LOOKS: Record<Who, Look> = {
   couple_f: {skin: '#fbeadb', hair: '#42261c', hairStyle: 'wave', outfit: 'dress', main: '#c84b3e', second: '#f4ead6', accent: '#305c68', shoe: '#4a2418', scale: 0.87, wide: 0.86, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcNoEar: true},
   couple_m: {skin: '#edd0b6', hair: '#2a1f1a', hairStyle: 'part', outfit: 'vest', main: '#3a5d7c', second: '#f4ead6', accent: '#c84b3e', pants: '#2e3848', shoe: '#2a1d1a', scale: 0.91, wide: 0.92, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcHair: 'quiff', rcNoEar: true},
   keeper: {skin: '#fdf9f6', hair: '#4a3628', hairStyle: 'part', hat: 'souwester', hatCol: '#d4ae48', hatBand: '#8b6d22', outfit: 'sweater', main: '#384f66', second: '#e4dac2', accent: '#c87c38', pants: '#463b30', shoe: '#262b26', scale: 0.96, wide: 0.96, rcArms: true, rcHead: true, rcFace: true, rcBody: true, rcShoulder: true, rcLegs: true, rcNoEar: true},
+  ...HOSE_PROXY_LOOKS,    // hose family stand-ins (drawn by chars_hose, never by this file)
 };
 
 // ---------- SHAPE language per character (see review_shape/SHAPE_GUIDE.md) ----------
@@ -147,6 +151,7 @@ export const SHAPES: Record<Who, Shape> = {   // FACES: all heads are balls now 
   couple_f:   {w: 1.0, h: 0.98, jaw: -0.05, sq: 2.05, sk: -0.03, lean: 0.018, tilt: 0.0},
   couple_m:   {w: 1.0, h: 0.97, jaw: 0.02, sq: 2.2, sk: 0.03, lean: -0.018, tilt: -0.16},
   keeper:     {w: 1.02, h: 0.96, jaw: 0.08, sq: 2.25, sk: 0.025, lean: 0.014, tilt: -0.11},
+  ...HOSE_PROXY_SHAPES,   // hose family stand-ins (drawn by chars_hose, never by this file)
 };
 type Pt = [number, number];
 /** filled brush stroke along a quadratic curve p0-c-p1 with width w0 -> wm (middle) -> w1 (pointed or blunt ends) */
@@ -193,6 +198,8 @@ function headPtsRC(who: Who, view: View, rx: number, ry: number): Pt[] {
     return [x * lump, y * lump];
   });
 }
+/** x-mirror sign for the heavy ink side; this rig never mirrors head textures (see chars_full setInkFlip). */
+const inkFlip = 1;
 /** one closed ink ring around pts: width 0.0085 m + 3 soft thick blobs (to 0.022 m) + hand wobble, 65 % outside / 35 % inside */
 function inkRing(g: G, pts: Pt[], who: Who) {
   const n = pts.length, sd = rcSeed(who) * 6.283;

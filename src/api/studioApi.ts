@@ -16,8 +16,27 @@ import type {
   StudioFileKey,
   ToolchainInfo,
 } from '../types/studio';
+import type { AiProviderId } from '../utils/aiProviders';
+
+export interface AiProviderStatusDto {
+  id: AiProviderId;
+  keySet: boolean;
+  keySource: 'settings' | 'env' | 'none';
+  keyMasked: string;
+  model: string;
+  baseUrl: string;
+}
+
+export interface AiOverridePayload {
+  provider?: AiProviderId;
+  model?: string;
+  apiKey?: string;
+  baseUrl?: string;
+}
 
 export interface ServerSettingsStatusDto {
+  aiProvider: AiProviderId;
+  aiProviders: AiProviderStatusDto[];
   geminiModel: string;
   geminiEnvConfigured: boolean;
   geminiOverrideConfigured: boolean;
@@ -47,6 +66,11 @@ export const studioApi = {
   getSettings: () => apiFetch<ServerSettingsStatusDto>('/api/settings'),
 
   saveSettings: (payload: {
+    aiProvider?: AiProviderId;
+    /** Per-provider maps. An empty string clears that provider's saved value. */
+    aiKeys?: Partial<Record<AiProviderId, string>>;
+    aiModels?: Partial<Record<AiProviderId, string>>;
+    aiBaseUrls?: Partial<Record<AiProviderId, string>>;
     geminiModel?: string;
     geminiApiKeyOverride?: string;
     openaiApiKey?: string;
@@ -60,9 +84,19 @@ export const studioApi = {
       body: JSON.stringify(payload),
     }),
 
-  testAiConnection: (payload?: { model?: string; apiKeyOverride?: string }) =>
+  testAiConnection: (payload?: AiOverridePayload) =>
     apiFetch<{ ok: boolean; model: string; message: string }>(
       '/api/settings/test-ai',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload ?? {}),
+      },
+    ),
+
+  listAiModels: (payload?: AiOverridePayload) =>
+    apiFetch<{ ok: boolean; models: string[]; message: string }>(
+      '/api/settings/ai-models',
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

@@ -1,5 +1,12 @@
 # AnimatedShortsKit — Portable Bundle (No Projects, Uses System Node.js)
 
+## Run the studio app on a new device
+1. Install Node.js 20+ (24 LTS recommended) and unzip this folder anywhere.
+2. In this folder: `npm install` (app packages, about 200 MB; not shipped in the zip because some are OS-specific).
+3. Start: `npx tsx server.ts`, then open http://localhost:3000.
+4. Settings (gear icon): pick an AI provider (Gemini, ChatGPT, Claude, OpenRouter, Ollama...), paste its key, Test, Save.
+5. Rendering: open the Render step and click the install button for the studio engine (or run `npm install` inside `studio/`). For voice timing, put `whisper-cli` + a `ggml-*.bin` model in `tools/whisper/`, or use a Gemini / OpenAI / Groq key.
+
 Self-contained kit for generating 9:16 3D/2D animated story shorts with Three.js, Remotion, Whisper, Python, and FFmpeg.
 
 ## Prerequisites

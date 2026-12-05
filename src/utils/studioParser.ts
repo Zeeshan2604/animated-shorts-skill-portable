@@ -635,6 +635,7 @@ export function parseSetKits(code: string): {
   if (/kits\/grocery|<Set\b/.test(code)) kits.push('grocery');
   if (/kits\/suburb|<Suburb\b/.test(code)) kits.push('suburb');
   if (/kits\/camp|<CampSet\b/.test(code)) kits.push('camp');
+  if (/engine\/world['"]|<Room\b/.test(code)) kits.push('world_room');
   const voiceMatch = code.match(/voice\s*:\s*['"]([^'"]+)['"]/);
   return {
     kits: kits.length > 0 ? kits : ['downtown'],

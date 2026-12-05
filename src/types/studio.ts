@@ -21,6 +21,8 @@ export type ShotSize = 'ECU' | 'CU' | 'MCU' | 'MS' | 'FS' | 'WS' | 'EWS';
 
 export interface CharacterDef {
   id: string;
+  /** 'stick' (default, chars/) or 'hose' (rubber-hose family, chars_hose/, ids start with 'hose_') */
+  family?: 'stick' | 'hose';
   role: string;
   age: string;
   costume: string;
@@ -29,7 +31,7 @@ export interface CharacterDef {
 }
 
 export interface EnvironmentKitDef {
-  id: 'downtown' | 'grocery' | 'suburb' | 'camp' | 'tokyo_alley' | 'pachinko_hall';
+  id: 'downtown' | 'grocery' | 'suburb' | 'camp' | 'tokyo_alley' | 'pachinko_hall' | 'world_room';
   name: string;
   summary: string;
   props: string[];

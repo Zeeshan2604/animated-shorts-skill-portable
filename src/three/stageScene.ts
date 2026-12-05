@@ -9,9 +9,18 @@ import type {
 import {
   buildCharsFullCharacter,
   NOINK,
-  setCharTint,
+  setCharTint as setStickTint,
 } from './characterRig';
 import { setFaceLight } from './faceLight';
+import { isHose } from '../../studio/src/engine/chars_hose/cast';
+import { buildHoseCharacter, setHoseTint } from '../../studio/src/engine/chars_hose/figure';
+import type { HosePersonP } from '../../studio/src/engine/chars_hose/types';
+
+/** scene light tint for both character families */
+function setCharTint(c: THREE.Color) {
+  setStickTint(c);
+  setHoseTint(c);
+}
 import { buildAllEnvironmentKits } from './envKits';
 import { applyRickInkOutlines } from './rickOutlines';
 import { rcMat } from './rcMaps';
@@ -284,7 +293,9 @@ export function createStageBuilders() {
         ...(opts?.walkDist !== undefined ? { walkDist: opts.walkDist } : {}),
         ...(opts?.from ? { from: opts.from, k: opts.k } : {}),
       } as unknown as ParsedPerson;
-      const grp = buildCharsFullCharacter(payload, frame, camPos, vel);
+      const grp = isHose(person.who)
+        ? buildHoseCharacter(payload as unknown as HosePersonP, frame, camPos, vel)
+        : buildCharsFullCharacter(payload, frame, camPos, vel);
       grp.userData.editableId = `char:${person.who}`;
       grp.userData.editableName = person.who;
       grp.userData.editableKind = 'character';

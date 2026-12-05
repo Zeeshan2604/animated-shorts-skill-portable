@@ -10,8 +10,11 @@ import {CART_K} from '../../chars/charparts';
 /** shopping cart pose */
 export type CartP = {p: V3; ry?: number; wood?: number; wheels?: number; b1?: number; b2?: number; fill?: number; dust?: number; spin?: number; sc?: number};
 /** mood: 0 = warm store, 1 = blue night (video 1 day 3); the parking-meter story keeps 0 */
-import {MOOD} from '@story/look';
-export const moodAt = MOOD;
+import * as STORY_LOOK from '@story/look';
+/** story MOOD may be a function (f) => 0..1 or a step list [[seconds, mood], ...]; anything else = 0 */
+const MOOD_SRC = (STORY_LOOK as {MOOD?: unknown}).MOOD;
+export const moodAt: (f: number) => number = typeof MOOD_SRC === 'function' ? MOOD_SRC as (f: number) => number
+  : Array.isArray(MOOD_SRC) ? (f: number) => { let k = 0; for (const [t, v] of MOOD_SRC as [number, number][]) if (f / 30 >= t) k = v; return k; } : () => 0;
 // ---------- geometry helpers (merged, built once) ----------
 const cylS = new THREE.CylinderGeometry(1, 1, 1, 10), sph = new THREE.SphereGeometry(1, 10, 8), cyl16 = new THREE.CylinderGeometry(0.5, 0.5, 1, 16), sph12 = new THREE.SphereGeometry(0.5, 12, 9);
 const cone = new THREE.CylinderGeometry(0.3, 1, 1, 18, 1, true);

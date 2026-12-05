@@ -49,7 +49,7 @@ export const TUTORIAL_STEPS: TutorialStepDef[] = [
   },
   {
     title: 'Voiceover Upload & Word Sync',
-    body: 'Upload a .wav, .mp3, or .m4a narration track to normalize loudness via FFmpeg and extract word-level timestamps with local Whisper or Gemini Audio Fallback.',
+    body: 'Upload a .wav, .mp3, or .m4a narration. The studio evens out the volume and finds when each word is spoken, using local Whisper or a cloud AI (Gemini, OpenAI or Groq).',
     tip: 'Word timestamps drive automatic character mouth visemes, beat pacing, and caption highlights.',
     target: 'voiceover-upload',
     railStep: 'script',
@@ -112,7 +112,7 @@ export const TUTORIAL_STEPS: TutorialStepDef[] = [
   },
   {
     title: 'Settings, Light Meter & Full HD Render',
-    body: 'Open Settings (gear icon) to configure your Gemini model, check local WHISPER_BIN / WHISPER_MODEL status, or adjust grid snap. Toggle the Light Meter HUD, then export Full HD 1080×1920 video in Render.',
+    body: 'Open Settings (gear icon) to pick any AI (Gemini, ChatGPT, Claude, OpenRouter, Ollama and more) and paste its key, check voice timing, or change snap steps. Then export the 1080×1920 video in Render.',
     tip: 'You are ready to direct! Click Finish to start creating.',
     target: 'settings-btn',
     railStep: 'render',

@@ -7,12 +7,20 @@ import * as THREE from 'three';
 import {RC_LIGHT} from '../look/rc';
 import {CART_K, SK, LOOKS, FACE, Who, View, Expr, Vis, HandK, EXPR, PartTex, InkFill, limbTex, limbTexRC, handTex, handTexRC, stubTexRC, footTex, footTexRC, bootTexRC, gloveHandTexRC, brassLanternTex, pocketWatchTex, bodyTex, bodyEdgeX, headTex, hatTex, eyesTex, browsTex, mouthTex, accTex, basketTex, sweatTex, steamCloudTex} from './charparts';
 
+import {isHose, hoseWalkSpeed, hoseSprintSpeed, hoseStepLen, setHoseTint, STICK_ACT_FALLBACK, STICK_EXPR_FALLBACK, ACT_ALIAS, EXPR_ALIAS, type HoseOnlyAct, type HoseOnlyExpr} from '../chars_hose';
+import {HoseCharacter} from '../chars_hose/HoseCharacter';
+
 type V3 = [number, number, number];
 export type ActName = 'idle' | 'walk' | 'talk' | 'push' | 'heavyPush' | 'climb' | 'holdLantern' | 'checkWatch' | 'floorSit' | 'point' | 'cross' | 'flex' | 'shrug' | 'slump' | 'bounce' | 'cheer' | 'tired' | 'tiredWalk'
   | 'wink' | 'lookSide' | 'think' | 'present' | 'proud' | 'eureka' | 'pull' | 'hoist' | 'wave' | 'stomp' | 'drive' | 'shout' | 'whistle' | 'panicJump' | 'sprint';
+/** any act / expression a story may use: the stick names plus the hose emotion names (the stick rig maps those to its nearest) */
+export type AnyAct = ActName | HoseOnlyAct;
+export type AnyExpr = Expr | HoseOnlyExpr;
 export type PersonP = {
-  who: Who; p: V3; act?: ActName; expr?: Expr;
-  from?: {act: ActName; expr?: Expr}; k?: number;     // cross-fade from a previous action (k: 0 = from, 1 = act)
+  who: Who; p: V3; act?: AnyAct; expr?: AnyExpr;
+  from?: {act: AnyAct; expr?: AnyExpr}; k?: number;     // cross-fade from a previous action (k: 0 = from, 1 = act)
+  /** hose family only: per-hand shape override ('relax' | 'open' | 'fist' | 'point' | 'thumb' | 'gun' | 'claw' | 'tips') */
+  handL?: string; handR?: string;
   lf?: number;                                         // frames since `act` started (pop-in gestures)
   talk?: boolean; view?: View | 'auto'; dir?: 1 | -1; look?: number; turn?: number; pace?: number; seed?: number;
   basket?: boolean; sweat?: boolean; pointUp?: boolean; whistle?: boolean; whistleBlow?: boolean;
@@ -31,11 +39,27 @@ export type PersonP = {
   gaze?: V3 | 'cam';
 };
 /** pick the action for a local frame from a list of [startFrame, act, expr]; cross-fades over `fade` frames */
-export function seq(lf: number, list: [number, ActName, Expr?][], fade = 6): Pick<PersonP, 'act' | 'expr' | 'from' | 'k' | 'lf'> {
+export function seq(lf: number, list: [number, AnyAct, AnyExpr?][], fade = 6): Pick<PersonP, 'act' | 'expr' | 'from' | 'k' | 'lf'> {
   let i = 0; while (i + 1 < list.length && list[i + 1][0] <= lf) i++;
   const [a, act, expr] = list[i], prev = i > 0 ? list[i - 1] : null;
   return {act, expr, lf: lf - a, from: prev ? {act: prev[1], expr: prev[2]} : undefined, k: prev ? cl((lf - a) / fade) : 1};
 }
+/** ground speed (m/s) that keeps the feet planted: two steps per cycle, step = front-to-back foot spread of the side-view
+ *  leg swing (walk 0.44 rad, sprint 0.72 rad). Path keys for a walker: frames = distance / walkSpeed(who) * 30. */
+export const stepLen = (who: Who, swing = 0.44) => isHose(who) ? hoseStepLen(who) : 2 * (SK.T + SK.S) * Math.sin(swing) * (LOOKS[who]?.scale ?? 1);
+export const walkSpeed = (who: Who, pace = 1.45) => isHose(who) ? hoseWalkSpeed(who, pace) : 2 * pace * stepLen(who);
+export const sprintSpeed = (who: Who, pace = 1.45) => isHose(who) ? hoseSprintSpeed(who, pace) : 2 * pace * 2.2 * stepLen(who, 0.72);
+/** story act / expr name -> stick name: alias, then the hose -> stick fallback; anything unknown becomes idle / neutral */
+const stickAct = (a?: string): ActName => {
+  let n = a ?? 'idle'; if (!(n in ACTS) && n in ACT_ALIAS) n = ACT_ALIAS[n];
+  if (n in STICK_ACT_FALLBACK) n = STICK_ACT_FALLBACK[n as HoseOnlyAct];
+  return (n in ACTS ? n : 'idle') as ActName;
+};
+const stickExpr = (e?: string): Expr | undefined => {
+  if (!e) return undefined; let n = e; if (!(n in EXPR) && n in EXPR_ALIAS) n = EXPR_ALIAS[n];
+  if (n in STICK_EXPR_FALLBACK) n = STICK_EXPR_FALLBACK[n as HoseOnlyExpr];
+  return (n in EXPR ? n : 'neutral') as Expr;
+};
 
 // ---------- math ----------
 const TAU = Math.PI * 2;
@@ -481,9 +505,9 @@ function viseme(f: number, s: number): Vis {
 export function computePose(c: PersonP, f: number, view: View, dir: number, cam?: THREE.Vector3): Pose {
   const L = LOOKS[c.who], s = c.seed ?? (c.who.length * 1.37 + c.p[0] * 3.1 + c.p[2] * 1.7);
   const ctx: Ctx = {f, t: f / 30, lf: c.lf ?? f, s, view, pace: c.pace ?? 1.45, dir, pointUp: !!c.pointUp, scale: L.scale ?? 1};
-  let p = ACTS[c.act ?? 'idle'](ctx); p.expr = c.expr ?? 'neutral';
+  let p = ACTS[stickAct(c.act)](ctx); p.expr = stickExpr(c.expr) ?? 'neutral';
   if (c.from && (c.k ?? 1) < 1) {
-    const q = ACTS[c.from.act]({...ctx, lf: 999}); q.expr = c.from.expr ?? p.expr;
+    const q = ACTS[stickAct(c.from.act)]({...ctx, lf: 999}); q.expr = stickExpr(c.from.expr) ?? p.expr;
     p = blend(q, p, sm(c.k ?? 1));
   }
   if (c.talk) { p.vis = viseme(f, s); p.hd += 0.03 * Math.sin(f * 0.37 + s); p.hy += 0.005 * Math.abs(Math.sin(f * 0.5 + s)); p.brow += 0.012 * Math.pow(pos(Math.sin(f * 0.21 + s)), 3); }
@@ -523,7 +547,7 @@ const FACE_LIT = 0.2, WHITE = new THREE.Color('#ffffff');
 const isFace = (k: string) => /^(head|eyes|brows|mouth|acc)/.test(k);
 const tintOf = (m: THREE.MeshBasicMaterial, k: string) => { const far = k.endsWith('#far'); if (isFace(k)) m.color.copy(WHITE).lerp(TINT, FACE_LIT).multiplyScalar(far ? 0.93 : 1); else m.color.copy(TINT).multiplyScalar(far ? FAR : 1); };
 /** global light tint of all characters (mood: warm store -> blue night) */
-export function setCharTint(c: THREE.Color) { TINT.copy(c); mats.forEach((m, k) => tintOf(m, k)); }
+export function setCharTint(c: THREE.Color) { TINT.copy(c); mats.forEach((m, k) => tintOf(m, k)); setHoseTint(c); }
 function mat(p: PartTex, far = false) {
   const k = p.key + (far ? '#far' : ''); let m = mats.get(k);
   if (!m) { m = new THREE.MeshBasicMaterial({map: p.tex, alphaTest: 0.5, alphaToCoverage: false, side: THREE.DoubleSide, toneMapped: !isFace(k)}); tintOf(m, k); mats.set(k, m); }   // FACES: toneMapped off -> no tone-map grey on white faces
@@ -540,6 +564,7 @@ const ZT: Record<View, {lL: number; lR: number; body: number; aL: number; aR: nu
 };
 
 export const Character: React.FC<{c: PersonP; f: number; cam: THREE.Vector3; vel?: THREE.Vector3 | null}> = ({c, f, cam, vel}) => {
+  if (isHose(c.who)) return <HoseCharacter c={c} f={f} cam={cam} vel={vel} />;   // second character family (chars_hose)
   const L = LOOKS[c.who], S = L.scale ?? 1, hk = L.headK ?? 1, big = !!L.bigArms;
   const yaw = Math.atan2(cam.x - c.p[0], cam.z - c.p[2]);
   // ---- view from motion relative to the camera: across = side view (facing the way it moves), toward = front, away = back

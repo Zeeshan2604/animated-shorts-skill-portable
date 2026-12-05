@@ -158,5 +158,86 @@
     "costume": "wavy hair, pink dress with dots, apron",
     "shape": "round",
     "code": "code/engine/chars/charparts.ts \u2192 LOOKS['baker'], SHAPES['baker']"
+  },
+  {
+    "id": "hose_man",
+    "family": "hose",
+    "role": "Nervous everyman (male hose template)",
+    "age": "adult man",
+    "costume": "brown tuft + curly wisps, teal bow tie, mustard vest, navy waistband, cream loafers",
+    "shape": "pear head, mismatched eyes, big coral bulb nose, noodle limbs, big 4-finger hands",
+    "code": "studio/src/engine/chars_hose/cast.ts \u2192 HOSE_CAST['hose_man'] (HOSE_MALE)"
+  },
+  {
+    "id": "hose_woman",
+    "family": "hose",
+    "role": "Sharp office worker (female hose template)",
+    "age": "adult woman",
+    "costume": "high bun with two pencils, teal cat-eye glasses, hoop earrings, white collar, rust flared top, platform Mary Janes",
+    "shape": "heart head with pointed chin, button nose, plum lips, noodle limbs",
+    "code": "studio/src/engine/chars_hose/cast.ts \u2192 HOSE_CAST['hose_woman'] (HOSE_FEMALE)"
+  },
+  {
+    "id": "hose_clerk",
+    "family": "hose",
+    "role": "Shop clerk / employee",
+    "age": "adult man",
+    "costume": "slick dark hair, teal vest, red tie",
+    "shape": "male hose build, slightly taller",
+    "code": "studio/src/engine/chars_hose/cast.ts \u2192 HOSE_CAST['hose_clerk']"
+  },
+  {
+    "id": "hose_boss",
+    "family": "hose",
+    "role": "Boss / banker / landlord",
+    "age": "adult man",
+    "costume": "bald with wisps, mustache, navy suit, orange tie, dark loafers",
+    "shape": "male hose build, wide",
+    "code": "studio/src/engine/chars_hose/cast.ts \u2192 HOSE_CAST['hose_boss']"
+  },
+  {
+    "id": "hose_grandpa",
+    "family": "hose",
+    "role": "Old man",
+    "age": "elderly man",
+    "costume": "white wisps, round glasses, brown sweater",
+    "shape": "male hose build, shorter, slightly bigger head",
+    "code": "studio/src/engine/chars_hose/cast.ts \u2192 HOSE_CAST['hose_grandpa']"
+  },
+  {
+    "id": "hose_kid",
+    "family": "hose",
+    "role": "Child",
+    "age": "child",
+    "costume": "curly brown hair, yellow tee, sneakers",
+    "shape": "male hose build at 1.0 m, big head",
+    "code": "studio/src/engine/chars_hose/cast.ts \u2192 HOSE_CAST['hose_kid']"
+  },
+  {
+    "id": "hose_granny",
+    "family": "hose",
+    "role": "Old woman",
+    "age": "elderly woman",
+    "costume": "white bun, round purple glasses, purple dress",
+    "shape": "female hose build, shorter",
+    "code": "studio/src/engine/chars_hose/cast.ts \u2192 HOSE_CAST['hose_granny']"
+  },
+  {
+    "id": "hose_girl",
+    "family": "hose",
+    "role": "Young woman",
+    "age": "young woman",
+    "costume": "blonde ponytail, teal top, sneakers",
+    "shape": "female hose build",
+    "code": "studio/src/engine/chars_hose/cast.ts \u2192 HOSE_CAST['hose_girl']"
+  },
+  {
+    "id": "hose_nurse",
+    "family": "hose",
+    "role": "Nurse / doctor / pharmacist",
+    "age": "adult woman",
+    "costume": "dark bob, white dress, teal collar",
+    "shape": "female hose build",
+    "code": "studio/src/engine/chars_hose/cast.ts \u2192 HOSE_CAST['hose_nurse']"
   }
 ]

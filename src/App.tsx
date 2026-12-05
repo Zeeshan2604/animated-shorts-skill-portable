@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { HelpCircle, Plus, Settings, X } from 'lucide-react';
-import { studioApi } from './api/studioApi';
+import { studioApi, type ServerSettingsStatusDto } from './api/studioApi';
+import { getAiProvider } from './utils/aiProviders';
 import { LightingPanel } from './components/LightingPanel';
 import { NewProjectModal } from './components/NewProjectModal';
 import {
@@ -68,15 +69,61 @@ import {
 
 type RailStep = TutorialRailStep;
 
-const STEPS: Array<{ id: RailStep; label: string }> = [
-  { id: 'script', label: 'Script' },
-  { id: 'set', label: 'Set & Objects' },
-  { id: 'lighting', label: 'Lighting' },
-  { id: 'part', label: 'Part Editor' },
-  { id: 'render', label: 'Render' },
+const STEPS: Array<{ id: RailStep; label: string; tip: string; hint: string }> = [
+  {
+    id: 'script',
+    label: 'Script',
+    tip: 'Write or generate the story, then build the 3D scene',
+    hint: 'Write your story (or let AI write it), then click Generate Scene.',
+  },
+  {
+    id: 'set',
+    label: 'Set & Objects',
+    tip: 'Move, turn or resize anything on the stage',
+    hint: 'Click an object on the stage, then drag the arrows to move it.',
+  },
+  {
+    id: 'lighting',
+    label: 'Lighting',
+    tip: 'Time of day, sun, shadows and mood',
+    hint: 'Pick a time of day, then fine-tune brightness and shadows.',
+  },
+  {
+    id: 'part',
+    label: 'Part Editor',
+    tip: 'Change one character or prop by typing what you want',
+    hint: 'Select one thing and type a change, e.g. "make her shirt red".',
+  },
+  {
+    id: 'render',
+    label: 'Render',
+    tip: 'Export the final 9:16 MP4',
+    hint: 'Check the preview, then export the MP4 (best on a GPU machine).',
+  },
 ];
 
+export interface AiStatusSummary {
+  label: string;
+  model: string;
+  ready: boolean;
+}
+
+export type ScriptCastStyle = 'auto' | 'stick' | 'hose';
+
 const EMPTY_EDITS: SceneEdits = { objects: {} };
+
+function summarizeAi(status: ServerSettingsStatusDto): AiStatusSummary {
+  const spec = getAiProvider(status.aiProvider);
+  const p = status.aiProviders?.find((x) => x.id === spec.id);
+  return {
+    label: spec.label.split(' (')[0],
+    model: p?.model ?? '',
+    ready:
+      Boolean(p?.model) &&
+      (!spec.needsKey || Boolean(p?.keySet)) &&
+      (spec.protocol === 'gemini' || Boolean(p?.baseUrl)),
+  };
+}
 
 function cloneEdits(e?: SceneEdits): SceneEdits {
   if (!e || typeof e !== 'object') return { objects: {} };
@@ -136,6 +183,17 @@ export default function App() {
   const showNotice = useCallback((kind: 'info' | 'error', text: string) => {
     setNotice({ kind, text });
   }, []);
+
+  const [aiStatus, setAiStatus] = useState<AiStatusSummary | null>(null);
+  const refreshAiStatus = useCallback(() => {
+    void studioApi
+      .getSettings()
+      .then((s) => setAiStatus(summarizeAi(s)))
+      .catch(() => setAiStatus(null));
+  }, []);
+  useEffect(() => {
+    refreshAiStatus();
+  }, [refreshAiStatus]);
 
   const hydrateProjectState = useCallback((detail: ProjectDetail) => {
     setProject(detail);
@@ -371,7 +429,8 @@ export default function App() {
   const handleUpdateSettings = useCallback((next: StudioSettings) => {
     setStudioSettings(next);
     saveStudioSettings(next);
-  }, []);
+    refreshAiStatus();
+  }, [refreshAiStatus]);
 
   const toggleLightingMeter = useCallback(() => {
     setStudioSettings((prev) => {
@@ -431,6 +490,44 @@ export default function App() {
       setProject((prev) => (prev ? { ...prev, meta } : prev));
     } catch (err) {
       showNotice('error', err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleWriteScriptWithAi = async (
+    topic: string,
+    targetSeconds: number,
+    castStyle: ScriptCastStyle,
+  ): Promise<string | null> => {
+    if (!project) return null;
+    setBusyAction('write-script');
+    setNotice(null);
+    try {
+      const familyRule =
+        castStyle === 'hose'
+          ? 'Use ONLY hose family characters (ids starting with hose_).'
+          : castStyle === 'stick'
+            ? 'Use ONLY stick family characters (ids without the hose_ prefix).'
+            : '';
+      const res = await studioApi.generateScript({
+        projectId: project.id,
+        topicOrDraft: topic,
+        targetSeconds,
+        ...(familyRule ? { instructions: familyRule } : {}),
+      });
+      const detail = await studioApi.getProject(project.id);
+      // Only the meta changes; keep unsaved scene edits and undo history.
+      setProject((prev) => (prev ? { ...prev, meta: detail.meta } : prev));
+      void refreshProjectsList();
+      showNotice(
+        'info',
+        `Script ready: "${res.title}". Cast: ${res.recommendedCast.join(', ') || 'auto'}. Review it, then click Generate Scene.`,
+      );
+      return res.script;
+    } catch (err) {
+      showNotice('error', err instanceof Error ? err.message : String(err));
+      return null;
+    } finally {
+      setBusyAction(null);
     }
   };
 
@@ -635,7 +732,7 @@ export default function App() {
           aria-label="Studio workflow"
           className="flex items-center gap-5 text-sm font-medium"
         >
-          {STEPS.map((step) => {
+          {STEPS.map((step, idx) => {
             const active = activeStep === step.id;
             return (
               <button
@@ -644,12 +741,20 @@ export default function App() {
                 onClick={() => setActiveStep(step.id)}
                 aria-current={active ? 'page' : undefined}
                 data-testid={`nav-${step.id}`}
-                className={`relative shrink-0 whitespace-nowrap py-4 text-sm transition-colors ${
+                title={`Step ${idx + 1}: ${step.tip}`}
+                className={`relative flex shrink-0 items-center gap-1.5 whitespace-nowrap py-4 text-sm transition-colors ${
                   active
                     ? 'text-amber-400'
                     : 'text-slate-400 hover:text-slate-100'
                 }`}
               >
+                <span
+                  className={`flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-semibold ${
+                    active ? 'bg-amber-500 text-slate-950' : 'bg-[#232D3F] text-slate-300'
+                  }`}
+                >
+                  {idx + 1}
+                </span>
                 {step.label}
                 {active && (
                   <span className="absolute right-0 bottom-0 left-0 h-0.5 bg-amber-500" />
@@ -661,6 +766,32 @@ export default function App() {
 
         {/* Zone 3: Help (?), Settings (Gear), Primary Render CTA */}
         <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            data-testid="ai-status-chip"
+            title={
+              aiStatus?.ready
+                ? `AI in use: ${aiStatus.label} (${aiStatus.model}). Click to change.`
+                : 'No AI connected yet. Click to paste an API key.'
+            }
+            className={`hidden max-w-[220px] items-center gap-1.5 truncate rounded-full border px-2.5 py-1 text-[11px] md:flex ${
+              aiStatus?.ready
+                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20'
+                : 'border-amber-500/50 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20'
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                aiStatus?.ready ? 'bg-emerald-400' : 'bg-amber-400'
+              }`}
+            />
+            <span className="truncate">
+              {aiStatus?.ready
+                ? `AI: ${aiStatus.label} · ${aiStatus.model}`
+                : 'Connect an AI'}
+            </span>
+          </button>
           <button
             type="button"
             onClick={openTutorial}
@@ -675,7 +806,7 @@ export default function App() {
             type="button"
             onClick={() => setSettingsOpen(true)}
             aria-label="Open Studio Settings"
-            title="Settings (AI Model, Whisper, Grid Snap & Export)"
+            title="Settings: AI provider and key, voice timing, export"
             data-testid="open-settings-btn"
             data-tutorial-target="settings-btn"
             className="flex h-8 w-8 items-center justify-center rounded-md border border-[#232D3F] bg-[#131924] text-slate-300 transition-colors hover:border-amber-500/60 hover:text-amber-300"
@@ -718,6 +849,32 @@ export default function App() {
             </div>
           )}
 
+          {aiStatus && !aiStatus.ready && (
+            <div
+              data-testid="ai-setup-banner"
+              className="flex items-center justify-between gap-3 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-[11px] text-amber-100"
+            >
+              <span>
+                No AI connected. Paste a key for Gemini, ChatGPT, Claude or
+                any other AI to write scripts and build scenes.
+              </span>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                className="shrink-0 rounded bg-amber-500 px-2 py-1 text-[11px] font-semibold text-slate-950 hover:bg-amber-400"
+              >
+                Set up AI
+              </button>
+            </div>
+          )}
+
+          <div className="border-b border-[#1E2736] bg-[#0F1520] px-4 py-1.5 text-[11px] text-slate-400">
+            <span className="font-medium text-slate-300">
+              Step {STEPS.findIndex((s) => s.id === activeStep) + 1} of {STEPS.length}:
+            </span>{' '}
+            {STEPS.find((s) => s.id === activeStep)?.hint}
+          </div>
+
           <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
             {!project ? (
               <div className="flex h-full items-center justify-center text-xs text-slate-400">
@@ -727,6 +884,9 @@ export default function App() {
               <ScriptGeneratePanel
                 project={project}
                 busyAction={busyAction}
+                aiReady={aiStatus?.ready ?? false}
+                onOpenSettings={() => setSettingsOpen(true)}
+                onWriteScript={handleWriteScriptWithAi}
                 onSaveScript={handleSaveScript}
                 onGenerateScene={handleGenerateScene}
                 onUploadVoice={handleUploadVoice}
@@ -851,7 +1011,10 @@ export default function App() {
       <SettingsModal
         open={settingsOpen}
         settings={studioSettings}
-        onClose={() => setSettingsOpen(false)}
+        onClose={() => {
+          setSettingsOpen(false);
+          refreshAiStatus();
+        }}
         onUpdateSettings={handleUpdateSettings}
         onReplayTutorial={openTutorial}
       />

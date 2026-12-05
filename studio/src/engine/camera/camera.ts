@@ -14,6 +14,7 @@ import {shotAt, cl, type V3, TOTAL, oldF, realOf, span, shotEndReal, T, SHOT_REA
 import {stage, velocities} from '../core/staging';
 import {computePose, PersonP} from '../chars/rig';
 import {SK, LOOKS, CART_K} from '../chars/charparts';
+import {isHose, hosePts} from '../chars_hose';
 import {TAKES, PROPS, KICKS, WHIPS, FLASHES} from '@story/takes';
 import * as TAKESM from '@story/takes';
 const CUSTOM_CAM = (TAKESM as {CUSTOM_CAM?: (rt: number, base: Cam) => Cam}).CUSTOM_CAM;
@@ -41,6 +42,7 @@ export function viewOf(c: PersonP, cam: THREE.Vector3, vel?: THREE.Vector3 | nul
   return {yaw, view, dir};
 }
 export function charPts(c: PersonP, f: number, cam: THREE.Vector3, vel?: THREE.Vector3 | null): CharPts {
+  if (isHose(c.who)) return hosePts(c, f, cam, vel);
   const L = LOOKS[c.who], S = L.scale ?? 1, hk = L.headK ?? 1;
   const {yaw, view, dir} = viewOf(c, cam, vel);
   const p = computePose(c, f, view, dir, cam), side = view === 'side', sg = side ? 1 : -1;

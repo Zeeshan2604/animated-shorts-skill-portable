@@ -1,4 +1,3 @@
-import { GoogleGenAI, Type } from '@google/genai';
 import type {
   AttachedFileRef,
   GateReport,
@@ -16,143 +15,22 @@ import {
   inspectStudioResources,
   type AgentRole,
 } from './skillsLoader';
-import { loadServerSettings } from './settingsService';
+import { Type } from '@google/genai';
+import {
+  aiJson,
+  aiText,
+  geminiClient,
+  isAiReady,
+  parseJsonReply,
+  resolveAiConfig,
+  type JsonSchema,
+} from './aiProviders';
+import { loadServerSettings, resolveProviderKey, resolveProviderModel } from './settingsService';
 
-const ALLOWED_MODELS = new Set([
-  'gemini-4-hydrogen',
-  'gemini-2.5-flash',
-  'gemini-2.5-pro',
-  'gemini-3-flash-preview',
-  'gemini-3.1-pro-preview',
-]);
+export { testAiConnection, listAiModels } from './aiProviders';
 
-function resolveModel(explicit?: string): string {
-  const stored = loadServerSettings();
-  const candidate = (explicit || stored.geminiModel || 'gemini-4-hydrogen').trim();
-  return ALLOWED_MODELS.has(candidate) ? candidate : 'gemini-4-hydrogen';
-}
-
-function getEffectiveApiKey(apiKeyOverride?: string): string {
-  const stored = loadServerSettings();
-  return (
-    apiKeyOverride?.trim() ||
-    stored.geminiApiKeyOverride?.trim() ||
-    process.env.GEMINI_API_KEY?.trim() ||
-    ''
-  );
-}
-
-function getClient(apiKeyOverride?: string): GoogleGenAI {
-  const apiKey = getEffectiveApiKey(apiKeyOverride);
-  if (!apiKey) {
-    throw new Error(
-      'GEMINI_API_KEY is not configured on the server. Add your key in server secrets or Settings.',
-    );
-  }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-}
-
-function buildAttachmentParts(
-  promptText: string,
-  attachments?: AttachedFileRef[],
-): string | { parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> } {
-  if (!attachments || attachments.length === 0) return promptText;
-  const parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> = [];
-  const textBlocks: string[] = [];
-
-  for (const att of attachments.slice(0, 8)) {
-    if (att.kind === 'image' && att.dataUrl) {
-      const match = att.dataUrl.match(/^data:([^;]+);base64,(.+)$/);
-      if (match) {
-        parts.push({
-          inlineData: {
-            mimeType: match[1] || att.mimeType || 'image/png',
-            data: match[2],
-          },
-        });
-        textBlocks.push(`[Attached Reference Image: ${att.name} (${Math.round(att.size / 1024)} KB)]`);
-        continue;
-      }
-    }
-    if ((att.kind === 'code' || att.kind === 'document') && att.textContent) {
-      textBlocks.push(
-        `[Attached ${att.kind.toUpperCase()} File: ${att.name}]\n\`\`\`\n${att.textContent.slice(0, 24000)}\n\`\`\``,
-      );
-    } else {
-      textBlocks.push(
-        `[Attached File: ${att.name} (${att.mimeType || 'unknown'}, ${Math.round(att.size / 1024)} KB)]`,
-      );
-    }
-  }
-
-  const combinedText =
-    textBlocks.length > 0
-      ? `${promptText}\n\nAttached Reference Files:\n${textBlocks.join('\n\n')}`
-      : promptText;
-
-  if (parts.length === 0) return combinedText;
-  parts.push({ text: combinedText });
-  return { parts };
-}
-
-export async function testGeminiConnection(opts?: {
-  model?: string;
-  apiKeyOverride?: string;
-}): Promise<{ ok: boolean; model: string; message: string }> {
-  const model = resolveModel(opts?.model);
-  const key = getEffectiveApiKey(opts?.apiKeyOverride);
-  if (!key) {
-    return {
-      ok: false,
-      model,
-      message: 'No GEMINI_API_KEY configured on server or local override.',
-    };
-  }
-  try {
-    const ai = getClient(opts?.apiKeyOverride);
-    const res = await ai.models.generateContent({
-      model,
-      contents: 'Reply with OK in two letters.',
-    });
-    const text = (res.text ?? '').trim();
-    return {
-      ok: true,
-      model,
-      message: text
-        ? `Connected to ${model} successfully.`
-        : `Connected to ${model}.`,
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      model,
-      message: err instanceof Error ? err.message : String(err),
-    };
-  }
-}
-
-function parseJsonResponse<T>(rawText: string | undefined, label: string): T {
-  const text = (rawText ?? '').trim();
-  if (!text) {
-    throw new Error(`Model returned an empty response for ${label}.`);
-  }
-  try {
-    return JSON.parse(text) as T;
-  } catch {
-    const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/);
-    if (fenced) {
-      return JSON.parse(fenced[1].trim()) as T;
-    }
-    throw new Error(`Could not parse structured JSON returned for ${label}.`);
-  }
-}
+/** Max reply size for full-file code generation (5 TypeScript files in one JSON). */
+const CODE_MAX_TOKENS = 32000;
 
 export interface GeneratedScriptResult {
   title: string;
@@ -176,12 +54,11 @@ export async function generateOrRefineScript(params: {
   instructions?: string;
   attachments?: AttachedFileRef[];
 }): Promise<GeneratedScriptResult> {
-  const ai = getClient();
   const systemInstruction = buildSkillSystemPrompt('scriptwriter');
 
   const prompt = `Create or refine a viral 9:16 animated story short script strictly following 02_STORY_FORMULA.md.
 Target duration: ${params.targetSeconds ?? 55} seconds (~${Math.round((params.targetSeconds ?? 55) * 2.8)} words).
-Preferred cast (if any): ${params.selectedCast?.join(', ') || 'choose best fit from the 20 characters'}.
+Preferred cast (if any): ${params.selectedCast?.join(', ') || 'choose best fit from the ready characters (one family: stick, or hose_ ids)'}.
 Preferred kits (if any): ${params.selectedKits?.join(', ') || 'choose from downtown, grocery, suburb, camp'}.
 Extra direction: ${params.instructions || 'None'}.
 
@@ -195,55 +72,44 @@ Requirements:
 2. Embed inline [shotname] markers before every distinct visual beat (6-10 beats total, lowercase alphanumeric/underscore names like [hook], [crowd], [idea], [workshop], [reveal], [payoff]).
 3. Return valid JSON matching the schema.`;
 
-  const response = await ai.models.generateContent({
-    model: resolveModel(),
-    contents: buildAttachmentParts(prompt, params.attachments),
-    config: {
-      systemInstruction,
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          title: { type: Type.STRING },
-          hookSummary: { type: Type.STRING },
-          script: { type: Type.STRING },
-          recommendedCast: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-          },
-          recommendedKits: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-          },
-          shotNotes: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                shot: { type: Type.STRING },
-                visual: { type: Type.STRING },
-                camera: { type: Type.STRING },
-                lighting: { type: Type.STRING },
-              },
-              required: ['shot', 'visual', 'camera', 'lighting'],
+  return aiJson<GeneratedScriptResult>(
+    {
+      system: systemInstruction,
+      prompt,
+      attachments: params.attachments,
+      label: 'script generation',
+    },
+    {
+      type: 'OBJECT',
+      properties: {
+        title: { type: 'STRING' },
+        hookSummary: { type: 'STRING' },
+        script: { type: 'STRING' },
+        recommendedCast: { type: 'ARRAY', items: { type: 'STRING' } },
+        recommendedKits: { type: 'ARRAY', items: { type: 'STRING' } },
+        shotNotes: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              shot: { type: 'STRING' },
+              visual: { type: 'STRING' },
+              camera: { type: 'STRING' },
+              lighting: { type: 'STRING' },
             },
+            required: ['shot', 'visual', 'camera', 'lighting'],
           },
         },
-        required: [
-          'title',
-          'hookSummary',
-          'script',
-          'recommendedCast',
-          'recommendedKits',
-          'shotNotes',
-        ],
       },
+      required: [
+        'title',
+        'hookSummary',
+        'script',
+        'recommendedCast',
+        'recommendedKits',
+        'shotNotes',
+      ],
     },
-  });
-
-  return parseJsonResponse<GeneratedScriptResult>(
-    response.text,
-    'script generation',
   );
 }
 
@@ -275,12 +141,11 @@ export async function preflightVideoCreation(params: {
     params.selectedCast ?? [],
   );
 
-  if (!getEffectiveApiKey()) {
+  if (!isAiReady()) {
     return localAudit;
   }
 
   try {
-    const ai = getClient();
     const systemInstruction = `You are the Pre-Flight Technical Director for AnimatedShorts Studio.
 Before generating any 3D video scene, you MUST first check the script and mood prompt against EVERY available local library asset, rule guide, and engine capability listed below.
 Only report genuine gaps — things requested in the script/prompt that are NOT available in our local library, guides, or engine, OR real-world factual/visual details that require online search or user clarification.
@@ -323,59 +188,7 @@ Audit Rules:
    - Keep questions crisp (1 short sentence) and always include a practical suggestedFallback from our existing library.
 4. Keep gaps concise (max 4 most important gaps). Return strict JSON.`;
 
-    const res = await ai.models.generateContent({
-      model: resolveModel(),
-      contents: buildAttachmentParts(prompt, params.attachments),
-      config: {
-        systemInstruction,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            readyToGenerate: { type: Type.BOOLEAN },
-            summary: { type: Type.STRING },
-            matchedKits: { type: Type.ARRAY, items: { type: Type.STRING } },
-            matchedCharacters: { type: Type.ARRAY, items: { type: Type.STRING } },
-            rulesApplied: { type: Type.ARRAY, items: { type: Type.STRING } },
-            gaps: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  id: { type: Type.STRING },
-                  kind: { type: Type.STRING },
-                  item: { type: Type.STRING },
-                  reason: { type: Type.STRING },
-                  suggestedFallback: { type: Type.STRING },
-                  recommendedAction: { type: Type.STRING },
-                  question: { type: Type.STRING },
-                  searchQuery: { type: Type.STRING, nullable: true },
-                },
-                required: [
-                  'id',
-                  'kind',
-                  'item',
-                  'reason',
-                  'suggestedFallback',
-                  'recommendedAction',
-                  'question',
-                ],
-              },
-            },
-          },
-          required: [
-            'readyToGenerate',
-            'summary',
-            'matchedKits',
-            'matchedCharacters',
-            'rulesApplied',
-            'gaps',
-          ],
-        },
-      },
-    });
-
-    const parsed = parseJsonResponse<{
+    const parsed = await aiJson<{
       readyToGenerate: boolean;
       summary: string;
       matchedKits: string[];
@@ -391,7 +204,57 @@ Audit Rules:
         question: string;
         searchQuery?: string | null;
       }>;
-    }>(res.text, 'preflight audit');
+    }>(
+      {
+        system: systemInstruction,
+        prompt,
+        attachments: params.attachments,
+        label: 'preflight audit',
+      },
+      {
+        type: 'OBJECT',
+        properties: {
+          readyToGenerate: { type: 'BOOLEAN' },
+          summary: { type: 'STRING' },
+          matchedKits: { type: 'ARRAY', items: { type: 'STRING' } },
+          matchedCharacters: { type: 'ARRAY', items: { type: 'STRING' } },
+          rulesApplied: { type: 'ARRAY', items: { type: 'STRING' } },
+          gaps: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                id: { type: 'STRING' },
+                kind: { type: 'STRING' },
+                item: { type: 'STRING' },
+                reason: { type: 'STRING' },
+                suggestedFallback: { type: 'STRING' },
+                recommendedAction: { type: 'STRING' },
+                question: { type: 'STRING' },
+                searchQuery: { type: 'STRING', nullable: true },
+              },
+              required: [
+                'id',
+                'kind',
+                'item',
+                'reason',
+                'suggestedFallback',
+                'recommendedAction',
+                'question',
+              ],
+            },
+          },
+        },
+        required: [
+          'readyToGenerate',
+          'summary',
+          'matchedKits',
+          'matchedCharacters',
+          'rulesApplied',
+          'gaps',
+        ],
+      },
+    );
 
     const validKinds = new Set([
       'environment_kit',
@@ -418,15 +281,15 @@ Audit Rules:
       checked: localAudit.checked,
       matchedAssets: {
         kits:
-          parsed.matchedKits.length > 0
+          parsed.matchedKits?.length > 0
             ? parsed.matchedKits
             : localAudit.matchedAssets.kits,
         characters:
-          parsed.matchedCharacters.length > 0
+          parsed.matchedCharacters?.length > 0
             ? parsed.matchedCharacters
             : localAudit.matchedAssets.characters,
         rulesApplied:
-          parsed.rulesApplied.length > 0
+          parsed.rulesApplied?.length > 0
             ? parsed.rulesApplied
             : localAudit.matchedAssets.rulesApplied,
       },
@@ -448,7 +311,6 @@ export async function researchGapsOnline(params: {
   moodPrompt?: string;
   queries: string[];
 }): Promise<OnlineResearchResult> {
-  const ai = getClient();
   const cleanQueries = params.queries
     .map((q) => q.trim())
     .filter(Boolean)
@@ -475,8 +337,30 @@ Respond in clear, concise production-ready notes covering:
 - Architecture, prop shapes, and visual landmarks to build or approximate
 - Color palette, signage, and lighting cues`;
 
-  const response = await ai.models.generateContent({
-    model: resolveModel(),
+  const stored = loadServerSettings();
+  const active = resolveAiConfig();
+  const geminiKey =
+    active.provider === 'gemini' ? active.apiKey : resolveProviderKey(stored, 'gemini').key;
+
+  if (!geminiKey) {
+    const notes = await aiText({
+      system:
+        'You are a visual research assistant. You have NO web access: answer from your own knowledge and say clearly when a detail is uncertain.',
+      prompt,
+      label: 'research notes',
+    });
+    const firstNote = notes.split(/\r?\n/).find((l) => l.trim()) ?? notes;
+    return {
+      summary: `Not web-verified (${active.spec.label} has no web search). ${firstNote.replace(/^#+\s*/, '')}`.slice(0, 180),
+      findings: `NOTE: Written from ${active.spec.label} model knowledge, not a live web search. Add a Gemini key in Settings for Google-verified research.\n\n${notes}`,
+      sources: [],
+      queriesUsed: effectiveQueries,
+    };
+  }
+
+  const response = await geminiClient(geminiKey).models.generateContent({
+    model:
+      active.provider === 'gemini' ? active.model : resolveProviderModel(stored, 'gemini'),
     contents: prompt,
     config: {
       tools: [{ googleSearch: {} }],
@@ -524,7 +408,6 @@ export async function generateProjectCode(params: {
   researchContext?: string;
   researchSources?: OnlineResearchSource[];
 }): Promise<GeneratedCodeResult> {
-  const ai = getClient();
   const systemInstruction = buildSkillSystemPrompt('builder');
 
   const answersBlock =
@@ -572,42 +455,34 @@ Generate full, drop-in replacement TypeScript code for:
 
 Return strict JSON matching the schema.`;
 
-  const response = await ai.models.generateContent({
-    model: resolveModel(),
-    contents: buildAttachmentParts(prompt, params.attachments),
-    config: {
-      systemInstruction,
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          summary: { type: Type.STRING },
-          stageTs: { type: Type.STRING },
-          takesTs: { type: Type.STRING },
-          setTsx: { type: Type.STRING },
-          lookTs: { type: Type.STRING },
-          solidsTs: { type: Type.STRING },
-        },
-        required: [
-          'summary',
-          'stageTs',
-          'takesTs',
-          'setTsx',
-          'lookTs',
-          'solidsTs',
-        ],
-      },
-    },
-  });
-
-  const parsed = parseJsonResponse<{
+  const parsed = await aiJson<{
     summary: string;
     stageTs: string;
     takesTs: string;
     setTsx: string;
     lookTs: string;
     solidsTs: string;
-  }>(response.text, 'video code generation');
+  }>(
+    {
+      system: systemInstruction,
+      prompt,
+      attachments: params.attachments,
+      label: 'video code generation',
+      maxTokens: CODE_MAX_TOKENS,
+    },
+    {
+      type: 'OBJECT',
+      properties: {
+        summary: { type: 'STRING' },
+        stageTs: { type: 'STRING' },
+        takesTs: { type: 'STRING' },
+        setTsx: { type: 'STRING' },
+        lookTs: { type: 'STRING' },
+        solidsTs: { type: 'STRING' },
+      },
+      required: ['summary', 'stageTs', 'takesTs', 'setTsx', 'lookTs', 'solidsTs'],
+    },
+  );
 
   return {
     summary: parsed.summary,
@@ -628,7 +503,6 @@ export async function runSpecializedAgent(params: {
   currentFiles: Record<StudioFileKey, string>;
   gateReport?: GateReport | null;
 }): Promise<GeneratedCodeResult> {
-  const ai = getClient();
   const systemInstruction = buildSkillSystemPrompt(params.role);
 
   const gateContext = params.gateReport
@@ -656,35 +530,33 @@ ${params.currentFiles['solids.ts']}
 
 Only modify the files relevant to this task. Return complete file contents for any changed file (omit unchanged files or return empty string for unchanged files).`;
 
-  const response = await ai.models.generateContent({
-    model: resolveModel(),
-    contents: prompt,
-    config: {
-      systemInstruction,
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          summary: { type: Type.STRING },
-          stageTs: { type: Type.STRING },
-          takesTs: { type: Type.STRING },
-          setTsx: { type: Type.STRING },
-          lookTs: { type: Type.STRING },
-          solidsTs: { type: Type.STRING },
-        },
-        required: ['summary'],
-      },
-    },
-  });
-
-  const parsed = parseJsonResponse<{
+  const parsed = await aiJson<{
     summary: string;
     stageTs?: string;
     takesTs?: string;
     setTsx?: string;
     lookTs?: string;
     solidsTs?: string;
-  }>(response.text, `agent:${params.role}`);
+  }>(
+    {
+      system: systemInstruction,
+      prompt,
+      label: `agent:${params.role}`,
+      maxTokens: CODE_MAX_TOKENS,
+    },
+    {
+      type: 'OBJECT',
+      properties: {
+        summary: { type: 'STRING' },
+        stageTs: { type: 'STRING' },
+        takesTs: { type: 'STRING' },
+        setTsx: { type: 'STRING' },
+        lookTs: { type: 'STRING' },
+        solidsTs: { type: 'STRING' },
+      },
+      required: ['summary'],
+    },
+  );
 
   const files: Partial<Record<StudioFileKey, string>> = {};
   if (parsed.stageTs?.trim()) files['stage.ts'] = parsed.stageTs;
@@ -696,20 +568,126 @@ Only modify the files relevant to this task. Return complete file contents for a
   return { summary: parsed.summary, files };
 }
 
-/**
- * Fallback audio transcription when local Whisper CLI is not installed on the server.
- * Uses Gemini multimodal audio transcription and word-level alignment
- * within the exact ffprobe duration for studio/src/engine/tools/timeline.py.
- */
-export async function transcribeAudioWithGemini(params: {
+interface CloudAudioParams {
   audioBuffer: Buffer;
   mimeType: string;
   durationSec: number;
   referenceScript?: string;
-}): Promise<{ transcript: string; words: WordTiming[] }> {
-  const ai = getClient();
+}
+
+function clampWordTimings(
+  raw: Array<{ w: string; s: number; e: number }>,
+  durationSec: number,
+): WordTiming[] {
+  const words: WordTiming[] = [];
+  let prevEnd = 0;
+  for (const item of raw) {
+    const w = String(item.w ?? '').trim();
+    if (!w) continue;
+    const s = Math.max(prevEnd, Math.min(durationSec - 0.05, Number(item.s) || prevEnd));
+    const e = Math.max(s + 0.04, Math.min(durationSec, Number(item.e) || s + 0.2));
+    words.push([w, Number(s.toFixed(3)), Number(e.toFixed(3))]);
+    prevEnd = Number(e.toFixed(3));
+  }
+  if (words.length === 0) {
+    throw new Error('No spoken words could be timed from the uploaded audio.');
+  }
+  return words;
+}
+
+/**
+ * Cloud fallback when local Whisper CLI is not installed. Picks the first available:
+ * Gemini (any saved/env Gemini key), then the Whisper API of the active provider
+ * (OpenAI / Groq), then a saved OpenAI key.
+ */
+export async function transcribeAudioInCloud(
+  params: CloudAudioParams,
+): Promise<{ transcript: string; words: WordTiming[]; engine: 'gemini' | 'whisper' }> {
+  const stored = loadServerSettings();
+  const active = resolveAiConfig();
+  const geminiKey =
+    active.provider === 'gemini' ? active.apiKey : resolveProviderKey(stored, 'gemini').key;
+  if (geminiKey) {
+    const model =
+      active.provider === 'gemini' ? active.model : resolveProviderModel(stored, 'gemini');
+    return { ...(await transcribeAudioWithGemini(params, geminiKey, model)), engine: 'gemini' };
+  }
+
+  const whisperTarget =
+    active.spec.audioModel && active.apiKey
+      ? active
+      : (() => {
+          const key = resolveProviderKey(stored, 'openai').key;
+          return key ? resolveAiConfig({ provider: 'openai', apiKey: key }) : null;
+        })();
+  if (whisperTarget?.spec.audioModel) {
+    return {
+      ...(await transcribeWithWhisperApi(
+        params,
+        whisperTarget.baseUrl,
+        whisperTarget.apiKey,
+        whisperTarget.spec.audioModel,
+      )),
+      engine: 'whisper',
+    };
+  }
+
+  throw new Error(
+    `Voice timing needs local Whisper, or a Gemini / OpenAI / Groq key. ${active.spec.label} cannot read audio. Add one of those keys in Settings.`,
+  );
+}
+
+async function transcribeWithWhisperApi(
+  params: CloudAudioParams,
+  baseUrl: string,
+  apiKey: string,
+  model: string,
+): Promise<{ transcript: string; words: WordTiming[] }> {
+  const form = new FormData();
+  form.append(
+    'file',
+    new Blob([new Uint8Array(params.audioBuffer)], { type: params.mimeType }),
+    'voice.wav',
+  );
+  form.append('model', model);
+  form.append('response_format', 'verbose_json');
+  form.append('timestamp_granularities[]', 'word');
+  if (params.referenceScript) form.append('prompt', params.referenceScript.slice(0, 800));
+
+  const res = await fetch(`${baseUrl}/audio/transcriptions`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${apiKey}` },
+    body: form,
+    signal: AbortSignal.timeout(5 * 60 * 1000),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    text?: string;
+    words?: Array<{ word?: string; start?: number; end?: number }>;
+    error?: { message?: string };
+  };
+  if (!res.ok) {
+    throw new Error(`Whisper API (${model}) failed: ${data.error?.message || res.statusText}`);
+  }
+  const transcript = (data.text ?? '').trim();
+  if (!transcript) throw new Error('Audio transcription returned empty text.');
+  const words = clampWordTimings(
+    (data.words ?? []).map((w) => ({ w: w.word ?? '', s: Number(w.start), e: Number(w.end) })),
+    params.durationSec,
+  );
+  return { transcript, words };
+}
+
+/**
+ * Gemini multimodal audio transcription and word-level alignment
+ * within the exact ffprobe duration for studio/src/engine/tools/timeline.py.
+ */
+async function transcribeAudioWithGemini(
+  params: CloudAudioParams,
+  apiKey: string,
+  model: string,
+): Promise<{ transcript: string; words: WordTiming[] }> {
+  const ai = geminiClient(apiKey);
   const base64Audio = params.audioBuffer.toString('base64');
-  const model = resolveModel();
 
   const txRes = await ai.models.generateContent({
     model,
@@ -781,26 +759,11 @@ Rules:
     },
   });
 
-  const parsed = parseJsonResponse<{
+  const parsed = parseJsonReply<{
     words: Array<{ w: string; s: number; e: number }>;
   }>(alignRes.text, 'word timestamp alignment');
 
-  const words: WordTiming[] = [];
-  let prevEnd = 0;
-  for (const item of parsed.words) {
-    const w = item.w.trim();
-    if (!w) continue;
-    const s = Math.max(prevEnd, Math.min(params.durationSec - 0.05, Number(item.s) || prevEnd));
-    const e = Math.max(s + 0.04, Math.min(params.durationSec, Number(item.e) || s + 0.2));
-    words.push([w, Number(s.toFixed(3)), Number(e.toFixed(3))]);
-    prevEnd = Number(e.toFixed(3));
-  }
-
-  if (words.length === 0) {
-    throw new Error('No spoken words could be timed from the uploaded audio.');
-  }
-
-  return { transcript, words };
+  return { transcript, words: clampWordTimings(parsed.words ?? [], params.durationSec) };
 }
 
 export interface PartEditResult {
@@ -822,7 +785,7 @@ export async function editSelectedPartWithAI(params: {
   attachments?: AttachedFileRef[];
 }): Promise<PartEditResult> {
   const { parsePartEditFallback } = await import('../src/utils/sceneEdits');
-  if (!getEffectiveApiKey()) {
+  if (!isAiReady()) {
     return parsePartEditFallback(
       params.prompt,
       params.targetKind,
@@ -831,7 +794,6 @@ export async function editSelectedPartWithAI(params: {
   }
 
   try {
-    const ai = getClient();
     const promptText = `You are editing ONE specific element inside a 3D animated short scene.
 Selected Element:
 - ID: ${params.targetId}
@@ -865,43 +827,36 @@ Rules:
 
 Return strict JSON.`;
 
-    const res = await ai.models.generateContent({
-      model: resolveModel(),
-      contents: buildAttachmentParts(promptText, params.attachments),
-      config: {
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
+    const partSchema: JsonSchema = {
+          type: 'OBJECT',
           properties: {
-            summary: { type: Type.STRING },
-            color: { type: Type.STRING, nullable: true },
-            materialClass: { type: Type.STRING, nullable: true },
-            roughness: { type: Type.NUMBER, nullable: true },
-            metalness: { type: Type.NUMBER, nullable: true },
-            clearcoat: { type: Type.NUMBER, nullable: true },
-            emissiveIntensity: { type: Type.NUMBER, nullable: true },
-            opacity: { type: Type.NUMBER, nullable: true },
-            visible: { type: Type.BOOLEAN, nullable: true },
-            act: { type: Type.STRING, nullable: true },
-            expr: { type: Type.STRING, nullable: true },
-            look: { type: Type.NUMBER, nullable: true },
-            flush: { type: Type.NUMBER, nullable: true },
-            sweat: { type: Type.BOOLEAN, nullable: true },
-            steam: { type: Type.BOOLEAN, nullable: true },
+            summary: { type: 'STRING' },
+            color: { type: 'STRING', nullable: true },
+            materialClass: { type: 'STRING', nullable: true },
+            roughness: { type: 'NUMBER', nullable: true },
+            metalness: { type: 'NUMBER', nullable: true },
+            clearcoat: { type: 'NUMBER', nullable: true },
+            emissiveIntensity: { type: 'NUMBER', nullable: true },
+            opacity: { type: 'NUMBER', nullable: true },
+            visible: { type: 'BOOLEAN', nullable: true },
+            act: { type: 'STRING', nullable: true },
+            expr: { type: 'STRING', nullable: true },
+            look: { type: 'NUMBER', nullable: true },
+            flush: { type: 'NUMBER', nullable: true },
+            sweat: { type: 'BOOLEAN', nullable: true },
+            steam: { type: 'BOOLEAN', nullable: true },
             posDelta: {
-              type: Type.ARRAY,
-              items: { type: Type.NUMBER },
+              type: 'ARRAY',
+              items: { type: 'NUMBER' },
               nullable: true,
             },
-            rotYDeg: { type: Type.NUMBER, nullable: true },
-            scaleFactor: { type: Type.NUMBER, nullable: true },
+            rotYDeg: { type: 'NUMBER', nullable: true },
+            scaleFactor: { type: 'NUMBER', nullable: true },
           },
           required: ['summary'],
-        },
-      },
-    });
+    };
 
-    const parsed = parseJsonResponse<{
+    const parsed = await aiJson<{
       summary: string;
       color?: string | null;
       materialClass?: string | null;
@@ -920,7 +875,14 @@ Return strict JSON.`;
       posDelta?: number[] | null;
       rotYDeg?: number | null;
       scaleFactor?: number | null;
-    }>(res.text, 'targeted part edit');
+    }>(
+      {
+        prompt: promptText,
+        attachments: params.attachments,
+        label: 'targeted part edit',
+      },
+      partSchema,
+    );
 
     const patch: Partial<import('../src/types/studio').SceneObjectOverride> = {};
     if (parsed.color && /^#[0-9a-fA-F]{6}$/.test(parsed.color)) {

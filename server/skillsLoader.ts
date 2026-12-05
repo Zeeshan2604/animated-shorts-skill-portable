@@ -90,6 +90,30 @@ const SKILL_MANIFEST: Array<{
     relativePath: 'references/SKILL_PREMIUM_LIGHT.md',
   },
   {
+    id: 'world_engine',
+    title: 'World Engine (rooms, props, practical lights)',
+    category: 'reference',
+    relativePath: 'references/09_WORLD_ENGINE.md',
+  },
+  {
+    id: 'world_builder',
+    title: 'World Builder Skill',
+    category: 'skill',
+    relativePath: 'skills/world-builder/SKILL.md',
+  },
+  {
+    id: 'style_contract',
+    title: 'Style Contract (measured Rick targets: colour, set, props, characters, motion, camera)',
+    category: 'reference',
+    relativePath: 'references/10_STYLE_CONTRACT.md',
+  },
+  {
+    id: 'hose_characters',
+    title: 'Hose Characters (second character family: design contract, cast, acts, expressions)',
+    category: 'reference',
+    relativePath: 'references/11_HOSE_CHARACTERS.md',
+  },
+  {
     id: 'blur_guide',
     title: 'Depth-of-Field & Blur Guide',
     category: 'reference',
@@ -163,6 +187,14 @@ export const ENVIRONMENT_KITS: EnvironmentKitDef[] = [
       'Tents, trees, campfire props, and open outdoor terrain for historical or wilderness stories.',
     props: ['CampSet', 'CampNature', 'CampProps'],
     importPath: '../../engine/kits/camp/campSet',
+  },
+  {
+    id: 'world_room',
+    name: 'World Engine Interior (any room as data)',
+    summary:
+      'Any interior built from one RoomSpec: shop, office, bank, clinic, classroom, bar, home, cellar, station hall, arcade. Painted floors and walls, doors and windows with views, 40 prop kinds (shelves with goods, counters and glass cases, signs, machines, crates), practical lights and light presets (shop, warm, day, golden, neon, night, dim). See references/09_WORLD_ENGINE.md.',
+    props: ['Room', 'Props', 'Practicals', 'PeopleFX', 'worldSetOpts', 'ROOM_LOOKS'],
+    importPath: '../../engine/world',
   },
 ];
 
@@ -253,6 +285,21 @@ export const SUPPORTED_ENGINE_ACTIONS = [
   'shrug',
   'sit',
   'work',
+  // hose family emotion acts (stick characters map these to their nearest act)
+  'shockFace',
+  'cry',
+  'fists',
+  'scratch',
+  'scheme',
+  'bored',
+  'fingerGuns',
+  'sneak',
+  'jump',
+  'nervous',
+  'facepalm',
+  'dance',
+  'strut',
+  'run',
 ];
 
 export const SUPPORTED_ENGINE_EXPRESSIONS = [
@@ -269,6 +316,18 @@ export const SUPPORTED_ENGINE_EXPRESSIONS = [
   'amused',
   'skeptical',
   'idea',
+  // hose family expressions (stick characters map these to their nearest expression)
+  'cry',
+  'confused',
+  'sly',
+  'bored',
+  'nervous',
+  'laugh',
+  'scared',
+  'disgust',
+  'love',
+  'deadpan',
+  'rage',
 ];
 
 export const SUPPORTED_PROP_FLAGS = ['sit', 'basket', 'gloves', 'watch', 'lantern'];
@@ -313,6 +372,7 @@ const KNOWN_KIT_KEYWORDS: Record<EnvironmentKitDef['id'], RegExp> = {
   grocery: /\b(grocery|supermarket|store|aisle|shopping cart|checkout|counter|workshop|shelves)\b/i,
   suburb: /\b(suburb|house|yard|lawn|neighborhood|driveway|porch|residential)\b/i,
   camp: /\b(camp|campfire|tent|forest|woods|wilderness|field|outdoor)\b/i,
+  world_room: /\b(office|bank|shop|clinic|hospital|classroom|school|bar|restaurant|cafe|kitchen|living room|bedroom|cellar|basement|lobby|station|museum|library|warehouse|factory)\b/i,
 };
 
 const UNSUPPORTED_ENV_PATTERNS: Array<{
@@ -510,6 +570,11 @@ export function buildSkillSystemPrompt(role: AgentRole): string {
   const envs = safeRead('library/environments/ENVIRONMENTS.md');
   const charsJson = safeRead('library/characters/characters.json');
   const codeReadme = safeRead('studio/CODE_README.md');
+  const worldEngine = safeRead('references/09_WORLD_ENGINE.md');
+  const worldBuilder = safeRead('skills/world-builder/SKILL.md');
+  const worldExample = safeRead('studio/src/videos/04_prize_counter/set.tsx');
+  const styleContract = safeRead('references/10_STYLE_CONTRACT.md');
+  const hoseChars = safeRead('references/11_HOSE_CHARACTERS.md');
   const examples = loadExampleTemplates();
 
   const header = `You are an expert animated-short technical director operating inside AnimatedShorts Studio.
@@ -527,7 +592,7 @@ ${workflow}
 === STORY FORMULA (references/02_STORY_FORMULA.md) ===
 ${storyFormula}
 
-=== AVAILABLE 20 CHARACTERS (library/characters/characters.json) ===
+=== AVAILABLE CHARACTERS: two families (library/characters/characters.json) ===
 ${charsJson}
 
 === ENVIRONMENT & PROP BANK (library/environments/ENVIRONMENTS.md) ===
@@ -537,7 +602,7 @@ TASK RULES:
 - Write 45-65 second viral animated-short narration scripts (approx 125-185 words).
 - Open with a sharp one-sentence hook. NEVER start with a year or "Once upon a time".
 - Insert [shotname] beat markers inline before each visual beat (e.g. [hook], [problem], [idea], [build], [twist], [payoff]). Use short lowercase snake_case shot names.
-- Cast strictly from the 20 ready character IDs above and reuse the existing kits (downtown, grocery, suburb, camp).
+- Cast strictly from the ready character IDs above. There are two character families: stick (ids without a prefix) and hose (ids starting with 'hose_', rubber-hose cartoon people). Use one family for the whole video: the family of the user's preferred cast, otherwise stick. Hose characters suit big emotional reactions (shock, crying, rage, scheming). Reuse the existing kits (downtown, grocery, suburb, camp) when they fit; any other interior (shop, office, hall, home, arcade) is built later with the World Engine, so describe it concretely (wall colour, the big sign text, what is on the shelves and counters, the light source).
 `;
   }
 
@@ -563,13 +628,32 @@ ${charsJson}
 === ENVIRONMENT KITS ===
 ${envs}
 
+=== WORLD ENGINE: any interior as data (references/09_WORLD_ENGINE.md) ===
+${worldEngine}
+
+=== WORLD BUILDER SKILL (skills/world-builder/SKILL.md) ===
+${worldBuilder}
+
+=== WORKING WORLD SET (studio/src/videos/04_prize_counter/set.tsx) ===
+${worldExample}
+
+=== STYLE CONTRACT: measured targets every video must hit (references/10_STYLE_CONTRACT.md) ===
+${styleContract}
+
+=== HOSE CHARACTERS: second character family (references/11_HOSE_CHARACTERS.md) ===
+${hoseChars}
+
 CRITICAL ENGINE CONSTRAINTS:
-- Valid character IDs ('who'): goldman, woman, man, grandma, youngman, youngwoman, shopper, shopper2, kid, magee, preacher, rancher, cop, nurse, teacher, banker, oldman, paperboy, mechanic, baker.
-- Valid actions ('act'): idle, walk, present, wave, cheer, think, shock, point, push, carry, talk, laugh, shrug, sit, work.
-- Valid expressions ('expr'): neutral, happy, grin, proud, smug, sad, angry, shock, worried, curious, amused, skeptical, idea.
+- Valid character IDs ('who'): stick family: goldman, woman, man, grandma, youngman, youngwoman, shopper, shopper2, kid, magee, preacher, rancher, cop, nurse, teacher, banker, oldman, paperboy, mechanic, baker. Hose family: hose_man, hose_woman, hose_clerk, hose_boss, hose_grandpa, hose_kid, hose_granny, hose_girl, hose_nurse.
+- CHARACTER FAMILY: keep one family per video, the family of the selected cast (hose if any selected id starts with 'hose_'). Both families take the same PersonP fields, seq(...), walkSpeed(who) / sprintSpeed(who) and camera subjects; never hand-tune hose proportions or colours in a video, add new hose people only through defineHose() in chars_hose/cast.ts.
+- Valid actions ('act'): idle, walk, talk, point, cross, flex, shrug, slump, bounce, cheer, tired, tiredWalk, wink, lookSide, think, present, proud, eureka, wave, stomp, shout, panicJump, sprint, push, pull, drive, floorSit, plus the emotion acts shockFace, cry, fists, scratch, scheme, bored, fingerGuns, sneak, jump, nervous, laugh, facepalm, dance, strut, run (full on hose characters, nearest match on stick characters).
+- Valid expressions ('expr'): neutral, happy, grin, proud, smug, smirk, sad, angry, rage, shock, surprised, worried, tired, wink, closed, fake, plus cry, confused, sly, bored, deadpan, nervous, laugh, scared, disgust, love. Emotion acts pick a matching expression when 'expr' is left out.
 - Supported optional PersonP prop/pose flags: sit: true (seated on barstool/chair), basket: true (holding steel-ball bucket/basket), gloves: true (holding bottle/item), watch: true (holding glowing token/cash).
 - Supported Environment Kits: tokyo_alley (Neon Tokyo night street + PRIZE HALL + hidden back alley exchange window), pachinko_hall (Pachinko parlor aisle + Prize Counter), downtown, grocery, suburb, camp. Include kit tags in set.tsx comments if using tokyo_alley or pachinko_hall so the live 3D stage renders them automatically.
 - VISUAL QUALITY BAR: Always stage dramatic warm-vs-cool contrast (deep indigo/cobalt night shadows against warm amber window/interior pools), ground every character at y = 0 with >= 0.75 m spacing, give characters expressive reactions via seq(lf, [...]), and use smooth continuous camera push-ins with ricks-blur DOF on close/medium shots.
+- SET CHOICE: use a fixed kit (downtown, grocery, suburb, camp) only when the story happens in that kind of place. For every other interior, write set.tsx with the World Engine exactly as in 04_prize_counter: import {Room, PeopleFX, worldSetOpts, type RoomSpec} from '../../engine/world', export SET_OPTS = worldSetOpts('<preset>'), one RoomSpec of data, SetBefore renders <Room spec={...} f={f} /> and <PeopleFX people={st.people} />. Only use prop kinds, paint kinds, practical kinds and ROOM_LOOKS presets listed in 09_WORLD_ENGINE.md, and follow its art rules (high-key shops, flat walls, few big goods, readable background in wides).
+- PROP IMPORTANCE: decide a tier for every prop before writing set.tsx. 'hero' (full 3D) only for the 1-3 objects an actor touches, holds, sits on or points at, or a take frames closely; 'set' (simple 3D) for furniture and architecture; 'card' (flat 2D illustrated card, like the characters) for all small dressing: goods, bottles, jars, plush, packs. Shelves and display cases already fill with card goods; set their words to the story's products (e.g. words: ['RAMEN', 'SODA']). Use {kind: 'card', card: {kind, color, word}} for single small items.
+- STYLE CONTRACT (10_STYLE_CONTRACT.md): characters mostly stand and react; walking is at most 1 shot in 8 and only when the story needs travel (walk pace 1.5 = 3 steps/s, path speed from the contract so feet do not slide); motion comes from the camera (a slow push or drift on almost every take) and from cuts every 2-5 s; talking characters get talk: true; excited beats use 'bounce' or 'cheer', not walking. Shelves are stocked about 60 % (full: 0.6), walls stay mostly empty flat paint.
 - Every shot name in timeline.ts SHOT_START / SHOT_REAL MUST have a matching switch case in stage.ts and a matching Take in takes.ts.
 - All imports inside studio/src/videos/<id>/*.ts MUST use relative paths '../../engine/...' exactly as in 01_example.
 `;
@@ -596,7 +680,8 @@ ${basicLight}
 === PREMIUM LIGHT (references/08_PREMIUM_LIGHT.md) ===
 ${premiumLight.slice(0, 6000)}
 ${engineReference}
-Focus on look.ts (TOD transitions: 'day' | 'golden' | 'workshop', INTERIOR practical lighting coordinates, MOOD curve 0..1) and complementary warm-orange vs cool-teal atmosphere.`;
+For World Engine sets the room preset (worldSetOpts / RoomSpec.look) and the practicals in set.tsx do the lighting; look.ts then uses TOD [[0, 'indoor']] and MOOD = () => 0.
+Focus on look.ts (TOD transitions: 'day' | 'golden' | 'workshop' | 'indoor', INTERIOR practical lighting coordinates, MOOD curve 0..1) and complementary warm-orange vs cool-teal atmosphere.`;
   }
 
   if (role === 'gate_fixer') {

@@ -1,10 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  ExternalLink,
   Eye,
   EyeOff,
   GraduationCap,
-  HelpCircle,
+  Info,
+  KeyRound,
+  ListRestart,
   Loader2,
   Save,
   Settings,
@@ -14,8 +17,18 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { studioApi, type ServerSettingsStatusDto } from '../api/studioApi';
+import {
+  studioApi,
+  type AiProviderStatusDto,
+  type ServerSettingsStatusDto,
+} from '../api/studioApi';
 import type { StudioSettings } from '../types/studio';
+import {
+  AI_PROVIDERS,
+  DEFAULT_AI_PROVIDER,
+  getAiProvider,
+  type AiProviderId,
+} from '../utils/aiProviders';
 
 interface SettingsModalProps {
   open: boolean;
@@ -25,13 +38,15 @@ interface SettingsModalProps {
   onReplayTutorial: () => void;
 }
 
-const GEMINI_MODELS = [
-  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (Recommended)' },
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Fast & Balanced)' },
-  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (Complex Scripts & Code)' },
-  { id: 'gemini-3-flash-preview', label: 'Gemini 3 Flash Preview' },
-  { id: 'gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro Preview' },
-];
+type PerProvider = Partial<Record<AiProviderId, string>>;
+
+const inputCls =
+  'w-full rounded border border-[#232D3F] bg-[#131924] px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-500 focus:outline-none';
+
+/** Small grey helper line under a field. */
+const Hint: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <p className="text-[10.5px] leading-snug text-slate-500">{children}</p>
+);
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
@@ -43,29 +58,46 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [draft, setDraft] = useState<StudioSettings>(settings);
   const [serverStatus, setServerStatus] =
     useState<ServerSettingsStatusDto | null>(null);
-  const [geminiKeyInput, setGeminiKeyInput] = useState('');
-  const [openaiKeyInput, setOpenaiKeyInput] = useState('');
-  const [showGeminiKey, setShowGeminiKey] = useState(false);
-  const [showOpenaiKey, setShowOpenaiKey] = useState(false);
+  const [provider, setProvider] = useState<AiProviderId>(DEFAULT_AI_PROVIDER);
+  const [keyInputs, setKeyInputs] = useState<PerProvider>({});
+  const [models, setModels] = useState<PerProvider>({});
+  const [baseUrls, setBaseUrls] = useState<PerProvider>({});
+  const [loadedModels, setLoadedModels] = useState<
+    Partial<Record<AiProviderId, string[]>>
+  >({});
+  const [showKey, setShowKey] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testingAi, setTestingAi] = useState(false);
+  const [loadingModels, setLoadingModels] = useState(false);
   const [testResult, setTestResult] = useState<{
     ok: boolean;
     message: string;
   } | null>(null);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
 
+  const applyStatus = (status: ServerSettingsStatusDto) => {
+    setServerStatus(status);
+    setProvider(status.aiProvider || DEFAULT_AI_PROVIDER);
+    const m: PerProvider = {};
+    const b: PerProvider = {};
+    for (const p of status.aiProviders ?? []) {
+      m[p.id] = p.model;
+      b[p.id] = p.baseUrl;
+    }
+    setModels(m);
+    setBaseUrls(b);
+  };
+
   useEffect(() => {
     if (!open) return;
     setDraft(settings);
-    setGeminiKeyInput('');
-    setOpenaiKeyInput('');
+    setKeyInputs({});
     setTestResult(null);
     setSaveMessage(null);
     void studioApi
       .getSettings()
       .then((status) => {
-        setServerStatus(status);
+        applyStatus(status);
         setDraft((prev) => ({
           ...prev,
           geminiModel: status.geminiModel || prev.geminiModel,
@@ -79,18 +111,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       });
   }, [open, settings]);
 
+  const spec = getAiProvider(provider);
+  const status: AiProviderStatusDto | undefined = serverStatus?.aiProviders?.find(
+    (p) => p.id === provider,
+  );
+  const typedKey = keyInputs[provider]?.trim() ?? '';
+  const model = models[provider] ?? spec.defaultModel;
+  const baseUrl = baseUrls[provider] ?? spec.baseUrl;
+  const hasKey = Boolean(typedKey) || Boolean(status?.keySet);
+  const ready = Boolean(model.trim()) && (!spec.needsKey || hasKey) &&
+    (spec.protocol === 'gemini' || Boolean(baseUrl.trim()));
+
+  const modelOptions = useMemo(
+    () => [...new Set([...(loadedModels[provider] ?? []), ...spec.suggestedModels])],
+    [loadedModels, provider, spec.suggestedModels],
+  );
+
   if (!open) return null;
+
+  const override = () => ({
+    provider,
+    model: model.trim(),
+    ...(typedKey ? { apiKey: typedKey } : {}),
+    ...(spec.protocol !== 'gemini' ? { baseUrl: baseUrl.trim() } : {}),
+  });
 
   const handleTestConnection = async () => {
     setTestingAi(true);
     setTestResult(null);
     try {
-      const res = await studioApi.testAiConnection({
-        model: draft.geminiModel,
-        ...(geminiKeyInput.trim()
-          ? { apiKeyOverride: geminiKeyInput.trim() }
-          : {}),
-      });
+      const res = await studioApi.testAiConnection(override());
       setTestResult({ ok: res.ok, message: res.message });
     } catch (err) {
       setTestResult({
@@ -102,27 +152,56 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  const handleLoadModels = async () => {
+    setLoadingModels(true);
+    setTestResult(null);
+    try {
+      const res = await studioApi.listAiModels(override());
+      if (res.ok) {
+        setLoadedModels((prev) => ({ ...prev, [provider]: res.models }));
+      }
+      setTestResult({ ok: res.ok, message: res.message });
+    } catch (err) {
+      setTestResult({
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setLoadingModels(false);
+    }
+  };
+
   const handleSave = async () => {
     setSaving(true);
     setSaveMessage(null);
     try {
-      const status = await studioApi.saveSettings({
-        geminiModel: draft.geminiModel,
+      const keys: PerProvider = {};
+      for (const [id, v] of Object.entries(keyInputs)) {
+        if (v?.trim()) keys[id as AiProviderId] = v.trim();
+      }
+      const urls: PerProvider = {};
+      for (const p of AI_PROVIDERS) {
+        const v = baseUrls[p.id];
+        if (v === undefined) continue;
+        urls[p.id] = v.trim() === p.baseUrl ? '' : v.trim();
+      }
+      const geminiModel = models.gemini?.trim() || draft.geminiModel;
+      const nextStatus = await studioApi.saveSettings({
+        aiProvider: provider,
+        aiKeys: keys,
+        aiModels: models,
+        aiBaseUrls: urls,
+        geminiModel,
         whisperBin: draft.whisperBin,
         whisperModel: draft.whisperModel,
         useGeminiAudioFallback: draft.useGeminiAudioFallback,
-        ...(geminiKeyInput.trim()
-          ? { geminiApiKeyOverride: geminiKeyInput.trim() }
-          : {}),
-        ...(openaiKeyInput.trim()
-          ? { openaiApiKey: openaiKeyInput.trim() }
-          : {}),
       });
-      setServerStatus(status);
-      onUpdateSettings(draft);
-      setGeminiKeyInput('');
-      setOpenaiKeyInput('');
-      setSaveMessage('Settings saved.');
+      applyStatus(nextStatus);
+      const nextDraft = { ...draft, geminiModel };
+      setDraft(nextDraft);
+      onUpdateSettings(nextDraft);
+      setKeyInputs({});
+      setSaveMessage(`Saved. The studio now uses ${spec.label}.`);
     } catch (err) {
       setSaveMessage(
         err instanceof Error ? err.message : 'Failed to save settings.',
@@ -132,12 +211,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
-  const clearGeminiOverride = async () => {
-    const status = await studioApi.saveSettings({ geminiApiKeyOverride: '' });
-    setServerStatus(status);
-    setGeminiKeyInput('');
-    setSaveMessage('Cleared local Gemini key override (using server key).');
+  const clearSavedKey = async () => {
+    const nextStatus = await studioApi.saveSettings({
+      aiKeys: { [provider]: '' },
+      ...(provider === 'gemini' ? { geminiApiKeyOverride: '' } : {}),
+      ...(provider === 'openai' ? { openaiApiKey: '' } : {}),
+    });
+    applyStatus({ ...nextStatus, aiProvider: provider });
+    setKeyInputs((prev) => ({ ...prev, [provider]: '' }));
+    setSaveMessage(`Removed the saved ${spec.label} key.`);
   };
+
+  const keyPlaceholder = !spec.needsKey
+    ? 'Not needed (optional)'
+    : status?.keySource === 'settings'
+      ? `Saved: ${status.keyMasked} (paste to replace)`
+      : status?.keySource === 'env'
+        ? 'Using key from server environment'
+        : 'Paste your API key here';
 
   return (
     <div
@@ -152,7 +243,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <div className="flex items-center justify-between border-b border-[#232D3F] bg-[#0B0F17] px-5 py-3.5">
           <div className="flex items-center gap-2">
             <Settings className="h-4 w-4 text-amber-400" />
-            <h2 className="text-sm font-semibold">Studio Settings</h2>
+            <h2 className="text-sm font-semibold">Settings</h2>
           </div>
           <button
             type="button"
@@ -166,187 +257,249 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {/* Scrollable Content */}
         <div className="flex-1 space-y-3 overflow-y-auto px-5 py-3 text-xs">
-          {/* 1. AI Model & Keys */}
+          <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-100">
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
+            <span>
+              Quick setup: <b>1.</b> pick an AI provider, <b>2.</b> paste its
+              API key, <b>3.</b> click Test, <b>4.</b> click Save. That is all
+              the studio needs to write scripts and build videos.
+            </span>
+          </div>
+
+          {/* 1. AI Provider */}
           <section className="space-y-2.5 rounded-md border border-[#232D3F] bg-[#0B0F17] p-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 font-semibold text-slate-100">
                 <Sparkles className="h-4 w-4 text-amber-400" />
-                <span>AI Model &amp; Connection</span>
+                <span>AI Provider</span>
               </div>
               <span
-                className={`text-[11px] font-medium ${
-                  serverStatus?.geminiEnvConfigured ||
-                  serverStatus?.geminiOverrideConfigured
-                    ? 'text-emerald-400'
-                    : 'text-amber-300'
+                data-testid="ai-ready-badge"
+                className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium ${
+                  ready
+                    ? 'bg-emerald-500/15 text-emerald-300'
+                    : 'bg-amber-500/15 text-amber-300'
                 }`}
               >
-                {serverStatus?.geminiOverrideConfigured
-                  ? `Local Override (${serverStatus.geminiOverrideMasked})`
-                  : serverStatus?.geminiEnvConfigured
-                    ? 'Server GEMINI_API_KEY Ready'
-                    : 'No Server Key Detected'}
+                {ready ? 'Ready' : spec.needsKey && !hasKey ? 'Needs API key' : 'Needs setup'}
               </span>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
-              <label className="space-y-1 text-[11px] text-slate-300">
-                <span>Gemini Model</span>
-                <select
-                  aria-label="Gemini Model"
-                  value={draft.geminiModel}
-                  onChange={(e) =>
-                    setDraft({ ...draft, geminiModel: e.target.value })
-                  }
-                  className="w-full rounded border border-[#232D3F] bg-[#131924] px-2.5 py-2 text-xs text-slate-100 focus:border-amber-500 focus:outline-none"
-                >
-                  {GEMINI_MODELS.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+            <label className="block space-y-1 text-[11px] text-slate-300">
+              <span>Which AI should write your scripts and code?</span>
+              <select
+                aria-label="AI Provider"
+                data-testid="ai-provider-select"
+                value={provider}
+                onChange={(e) => {
+                  setProvider(e.target.value as AiProviderId);
+                  setTestResult(null);
+                  setShowKey(false);
+                }}
+                className={`${inputCls} py-2`}
+              >
+                {AI_PROVIDERS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+              <Hint>
+                {spec.note}
+                {spec.keyUrl && (
+                  <>
+                    {' '}
+                    <a
+                      href={spec.keyUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-0.5 text-amber-300 hover:underline"
+                    >
+                      {spec.needsKey ? 'Get a key' : 'Download'}
+                      <ExternalLink className="h-2.5 w-2.5" />
+                    </a>
+                  </>
+                )}
+              </Hint>
+            </label>
 
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px] text-slate-300">
+                <span className="flex items-center gap-1">
+                  <KeyRound className="h-3 w-3 text-slate-400" />
+                  API key {spec.needsKey ? '' : '(optional)'}
+                </span>
+                {status?.keySource === 'settings' && (
+                  <button
+                    type="button"
+                    onClick={() => void clearSavedKey()}
+                    className="text-[10px] text-rose-300 hover:underline"
+                  >
+                    Remove saved key
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center rounded border border-[#232D3F] bg-[#131924] pr-1.5">
+                <input
+                  type={showKey ? 'text' : 'password'}
+                  aria-label="API key"
+                  data-testid="ai-key-input"
+                  autoComplete="off"
+                  value={keyInputs[provider] ?? ''}
+                  onChange={(e) =>
+                    setKeyInputs((prev) => ({ ...prev, [provider]: e.target.value }))
+                  }
+                  placeholder={keyPlaceholder}
+                  className="w-full bg-transparent px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  aria-label="Show or hide key"
+                  onClick={() => setShowKey((s) => !s)}
+                  className="p-1 text-slate-400 hover:text-white"
+                >
+                  {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                </button>
+              </div>
+              <Hint>
+                Each provider keeps its own key, so you can switch back and
+                forth without pasting again.
+              </Hint>
+            </div>
+
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px] text-slate-300">
+                <span>Model</span>
+                <button
+                  type="button"
+                  disabled={loadingModels}
+                  onClick={() => void handleLoadModels()}
+                  className="flex items-center gap-1 text-[10.5px] text-sky-300 hover:underline disabled:opacity-40"
+                >
+                  {loadingModels ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <ListRestart className="h-3 w-3" />
+                  )}
+                  Load models from {spec.label.split(' (')[0]}
+                </button>
+              </div>
+              <input
+                list={`ai-models-${provider}`}
+                aria-label="Model"
+                data-testid="ai-model-input"
+                value={model}
+                onChange={(e) =>
+                  setModels((prev) => ({ ...prev, [provider]: e.target.value }))
+                }
+                placeholder="Type or pick a model id"
+                className={`${inputCls} font-mono`}
+              />
+              <datalist id={`ai-models-${provider}`}>
+                {modelOptions.map((m) => (
+                  <option key={m} value={m} />
+                ))}
+              </datalist>
+              <Hint>
+                Type any model name, or click the box to pick from the list.
+                Bigger models write better code but are slower.
+              </Hint>
+            </div>
+
+            {spec.protocol !== 'gemini' && (
+              <div className="space-y-1">
+                <span className="block text-[11px] text-slate-300">
+                  Base URL {provider === 'custom' ? '(required)' : '(advanced)'}
+                </span>
+                <input
+                  aria-label="Base URL"
+                  data-testid="ai-baseurl-input"
+                  value={baseUrl}
+                  onChange={(e) =>
+                    setBaseUrls((prev) => ({ ...prev, [provider]: e.target.value }))
+                  }
+                  placeholder="https://your-server/v1"
+                  className={`${inputCls} font-mono`}
+                />
+                <Hint>
+                  {provider === 'custom'
+                    ? 'Any server that speaks the OpenAI chat API. Usually ends in /v1.'
+                    : 'Leave as is unless you use a proxy or a self-hosted copy.'}
+                </Hint>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
               <button
                 type="button"
                 disabled={testingAi}
                 onClick={() => void handleTestConnection()}
                 data-testid="test-ai-connection-btn"
-                className="flex h-[34px] items-center justify-center gap-1.5 rounded border border-amber-500/50 bg-amber-500/15 px-3 text-xs font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-40 whitespace-nowrap"
+                className="flex h-[32px] items-center justify-center gap-1.5 rounded border border-amber-500/50 bg-amber-500/15 px-3 text-xs font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
               >
                 {testingAi ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   <Sparkles className="h-3.5 w-3.5" />
                 )}
-                <span>Test Connection</span>
+                <span>Test connection</span>
               </button>
+              <span className="text-[10.5px] text-slate-500">
+                Sends one tiny message. Costs almost nothing.
+              </span>
             </div>
 
             {testResult && (
               <div
                 data-testid="test-ai-result"
-                className={`flex items-center gap-2 rounded border px-3 py-2 text-[11px] ${
+                className={`flex items-start gap-2 rounded border px-3 py-2 text-[11px] ${
                   testResult.ok
                     ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200'
                     : 'border-rose-500/40 bg-rose-950/30 text-rose-200'
                 }`}
               >
                 {testResult.ok ? (
-                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
                 ) : (
-                  <XCircle className="h-4 w-4 shrink-0 text-rose-400" />
+                  <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
                 )}
-                <span>{testResult.message}</span>
+                <span className="break-words">{testResult.message}</span>
               </div>
             )}
 
-            {/* Optional Local Runtime Key Overrides */}
-            <div className="grid gap-3 border-t border-[#1E2736] pt-3 sm:grid-cols-2">
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-[11px] text-slate-400">
-                  <span>Optional Gemini Key Override</span>
-                  {serverStatus?.geminiOverrideConfigured && (
-                    <button
-                      type="button"
-                      onClick={() => void clearGeminiOverride()}
-                      className="text-[10px] text-rose-300 hover:underline"
-                    >
-                      Clear
-                    </button>
-                  )}
-                </div>
-                <div className="flex items-center rounded border border-[#232D3F] bg-[#131924] pr-1.5">
-                  <input
-                    type={showGeminiKey ? 'text' : 'password'}
-                    value={geminiKeyInput}
-                    onChange={(e) => setGeminiKeyInput(e.target.value)}
-                    placeholder={
-                      serverStatus?.geminiOverrideConfigured
-                        ? serverStatus.geminiOverrideMasked
-                        : 'Uses server env key by default'
-                    }
-                    className="w-full bg-transparent px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    aria-label="Toggle Gemini key visibility"
-                    onClick={() => setShowGeminiKey((s) => !s)}
-                    className="p-1 text-slate-400 hover:text-white"
-                  >
-                    {showGeminiKey ? (
-                      <EyeOff className="h-3.5 w-3.5" />
-                    ) : (
-                      <Eye className="h-3.5 w-3.5" />
-                    )}
-                  </button>
-                </div>
+            <div className="grid gap-1 rounded border border-[#1E2736] bg-[#131924] px-3 py-2 text-[10.5px] text-slate-400">
+              <div>
+                <b className="text-slate-300">Scripts and video code:</b> every provider.
               </div>
-
-              <div className="space-y-1">
-                <span className="block text-[11px] text-slate-400">
-                  Optional OpenAI Key (for external tools)
-                </span>
-                <div className="flex items-center rounded border border-[#232D3F] bg-[#131924] pr-1.5">
-                  <input
-                    type={showOpenaiKey ? 'text' : 'password'}
-                    value={openaiKeyInput}
-                    onChange={(e) => setOpenaiKeyInput(e.target.value)}
-                    placeholder={
-                      serverStatus?.openaiConfigured
-                        ? serverStatus.openaiMasked
-                        : 'Not set (optional)'
-                    }
-                    className="w-full bg-transparent px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    aria-label="Toggle OpenAI key visibility"
-                    onClick={() => setShowOpenaiKey((s) => !s)}
-                    className="p-1 text-slate-400 hover:text-white"
-                  >
-                    {showOpenaiKey ? (
-                      <EyeOff className="h-3.5 w-3.5" />
-                    ) : (
-                      <Eye className="h-3.5 w-3.5" />
-                    )}
-                  </button>
-                </div>
+              <div>
+                <b className="text-slate-300">Web research (fact check):</b> uses Google
+                Search when a Gemini key is saved; other AIs answer from memory.
+              </div>
+              <div>
+                <b className="text-slate-300">Keys stay private:</b> saved only on this
+                computer in .studio-settings.json, never inside the app build.
               </div>
             </div>
-            <p className="text-[11px] text-slate-500">
-              Runtime overrides are stored locally on this server in a gitignored
-              file and never bundled into client builds.
-            </p>
           </section>
 
-          {/* 2. Voice & Local Whisper */}
+          {/* 2. Voice timing */}
           <section className="space-y-2.5 rounded-md border border-[#232D3F] bg-[#0B0F17] p-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 font-semibold text-slate-100">
-                <Volume2 className="h-4 w-4 text-sky-400" />
-                <span>Voice &amp; Local Whisper Timing</span>
-              </div>
-              <span
-                title="Used locally for word-level caption timestamps & lip/beat sync."
-                className="flex items-center gap-1 text-[11px] text-slate-400"
-              >
-                <HelpCircle className="h-3.5 w-3.5" />
-                <span>Word-level caption &amp; lip sync</span>
-              </span>
+            <div className="flex items-center gap-2 font-semibold text-slate-100">
+              <Volume2 className="h-4 w-4 text-sky-400" />
+              <span>Voice Timing (captions and lip sync)</span>
             </div>
 
-            <p className="text-[11px] text-slate-400">
-              Used locally for word-level caption timestamps &amp; lip/beat sync
-              when you upload a voiceover file.
-            </p>
+            <Hint>
+              When you upload a voiceover, the studio finds when each word is
+              spoken. Local Whisper is free and offline. If it is missing, a
+              cloud AI can do it instead.
+            </Hint>
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-[11px]">
                   <label htmlFor="whisper-bin-input" className="text-slate-300">
-                    WHISPER_BIN Path
+                    Whisper program
                   </label>
                   <span
                     data-testid="whisper-bin-status"
@@ -356,9 +509,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         : 'text-amber-300'
                     }`}
                   >
-                    {serverStatus?.whisperBinFound
-                      ? 'Found'
-                      : 'Not found locally'}
+                    {serverStatus?.whisperBinFound ? 'Found' : 'Not found'}
                   </span>
                 </div>
                 <input
@@ -369,8 +520,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     setDraft({ ...draft, whisperBin: e.target.value })
                   }
                   placeholder="whisper-cli or /path/to/whisper-cli"
-                  className="w-full rounded border border-[#232D3F] bg-[#131924] px-2.5 py-1.5 font-mono text-[11px] text-slate-100 focus:border-amber-500 focus:outline-none"
+                  className={`${inputCls} font-mono text-[11px]`}
                 />
+                <Hint>Name or full path of whisper-cli.</Hint>
               </div>
 
               <div className="space-y-1">
@@ -379,7 +531,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     htmlFor="whisper-model-input"
                     className="text-slate-300"
                   >
-                    WHISPER_MODEL Path
+                    Whisper model file
                   </label>
                   <span
                     data-testid="whisper-model-status"
@@ -389,9 +541,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         : 'text-amber-300'
                     }`}
                   >
-                    {serverStatus?.whisperModelFound
-                      ? 'Found'
-                      : 'Not found locally'}
+                    {serverStatus?.whisperModelFound ? 'Found' : 'Not found'}
                   </span>
                 </div>
                 <input
@@ -402,19 +552,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     setDraft({ ...draft, whisperModel: e.target.value })
                   }
                   placeholder="tools/whisper/ggml-base.en.bin"
-                  className="w-full rounded border border-[#232D3F] bg-[#131924] px-2.5 py-1.5 font-mono text-[11px] text-slate-100 focus:border-amber-500 focus:outline-none"
+                  className={`${inputCls} font-mono text-[11px]`}
                 />
+                <Hint>The .bin model, e.g. ggml-base.en.bin.</Hint>
               </div>
             </div>
 
             <label className="flex cursor-pointer items-center justify-between gap-3 rounded border border-[#232D3F] bg-[#131924] px-3 py-2 text-[11px]">
               <div>
                 <div className="font-medium text-slate-200">
-                  Use Gemini Audio Timestamp Fallback
+                  Cloud voice timing if Whisper is missing
                 </div>
                 <div className="text-slate-400">
-                  Automatically align voiceover word timings with Gemini if
-                  local Whisper is not installed.
+                  Uses your Gemini, OpenAI or Groq key. Claude, DeepSeek and
+                  others cannot listen to audio.
                 </div>
               </div>
               <input
@@ -436,18 +587,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <section className="space-y-2.5 rounded-md border border-[#232D3F] bg-[#0B0F17] p-3">
             <div className="flex items-center gap-2 font-semibold text-slate-100">
               <Sliders className="h-4 w-4 text-emerald-400" />
-              <span>Viewport, Snapping &amp; Export Defaults</span>
+              <span>Editor and Export</span>
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="space-y-1 text-[11px] text-slate-300">
-                <span>Move Grid Snap (meters)</span>
+                <span>Move snap (step when dragging)</span>
                 <select
                   value={draft.gridMoveSnap}
                   onChange={(e) =>
                     setDraft({ ...draft, gridMoveSnap: Number(e.target.value) })
                   }
-                  className="w-full rounded border border-[#232D3F] bg-[#131924] px-2.5 py-1.5 text-xs text-slate-100 focus:border-amber-500 focus:outline-none"
+                  className={inputCls}
                 >
                   <option value={0.05}>0.05 m (fine)</option>
                   <option value={0.1}>0.10 m (standard)</option>
@@ -457,7 +608,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </label>
 
               <label className="space-y-1 text-[11px] text-slate-300">
-                <span>Rotate Angle Snap (degrees)</span>
+                <span>Rotate snap (step when turning)</span>
                 <select
                   value={draft.gridRotSnapDeg}
                   onChange={(e) =>
@@ -466,7 +617,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       gridRotSnapDeg: Number(e.target.value),
                     })
                   }
-                  className="w-full rounded border border-[#232D3F] bg-[#131924] px-2.5 py-1.5 text-xs text-slate-100 focus:border-amber-500 focus:outline-none"
+                  className={inputCls}
                 >
                   <option value={5}>5°</option>
                   <option value={15}>15° (standard)</option>
@@ -476,7 +627,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </label>
 
               <label className="space-y-1 text-[11px] text-slate-300">
-                <span>Default Export FPS</span>
+                <span>Frames per second</span>
                 <select
                   value={draft.exportFps}
                   onChange={(e) =>
@@ -485,16 +636,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       exportFps: Number(e.target.value) as 24 | 30 | 60,
                     })
                   }
-                  className="w-full rounded border border-[#232D3F] bg-[#131924] px-2.5 py-1.5 text-xs text-slate-100 focus:border-amber-500 focus:outline-none"
+                  className={inputCls}
                 >
-                  <option value={24}>24 fps (cinematic)</option>
+                  <option value={24}>24 fps (film look)</option>
                   <option value={30}>30 fps (Shorts standard)</option>
-                  <option value={60}>60 fps (smooth motion)</option>
+                  <option value={60}>60 fps (extra smooth, slower render)</option>
                 </select>
               </label>
 
               <label className="space-y-1 text-[11px] text-slate-300">
-                <span>Default Export Resolution</span>
+                <span>Video size</span>
                 <select
                   value={draft.exportResolution}
                   onChange={(e) =>
@@ -505,17 +656,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         | '720x1280',
                     })
                   }
-                  className="w-full rounded border border-[#232D3F] bg-[#131924] px-2.5 py-1.5 text-xs text-slate-100 focus:border-amber-500 focus:outline-none"
+                  className={inputCls}
                 >
-                  <option value="1080x1920">1080 × 1920 (Full HD 9:16)</option>
-                  <option value="720x1280">720 × 1280 (Fast Draft)</option>
+                  <option value="1080x1920">1080 × 1920 (final upload)</option>
+                  <option value="720x1280">720 × 1280 (quick draft)</option>
                 </select>
               </label>
             </div>
 
             <div className="grid gap-2 sm:grid-cols-2">
               <label className="flex cursor-pointer items-center justify-between rounded border border-[#232D3F] bg-[#131924] px-3 py-2 text-[11px] text-slate-200">
-                <span>Show Live Lighting Meter HUD</span>
+                <span>
+                  Light meter
+                  <span className="block text-[10.5px] text-slate-500">
+                    Warns if a shot is too dark or too bright.
+                  </span>
+                </span>
                 <input
                   type="checkbox"
                   checked={draft.showLightingMeter}
@@ -526,7 +682,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 />
               </label>
               <label className="flex cursor-pointer items-center justify-between rounded border border-[#232D3F] bg-[#131924] px-3 py-2 text-[11px] text-slate-200">
-                <span>Show Word-Pop Captions Preview</span>
+                <span>
+                  Caption preview
+                  <span className="block text-[10.5px] text-slate-500">
+                    Shows word-pop captions in the preview.
+                  </span>
+                </span>
                 <input
                   type="checkbox"
                   checked={draft.showCaptions}
@@ -540,7 +701,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             <div className="flex items-center justify-between border-t border-[#1E2736] pt-3">
               <div className="text-[11px] text-slate-400">
-                Need a quick refresher on the studio workflow?
+                New here? Take the 2-minute tour again.
               </div>
               <button
                 type="button"
@@ -552,7 +713,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="flex items-center gap-1.5 rounded border border-[#232D3F] bg-[#131924] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-amber-500/60 hover:text-amber-300"
               >
                 <GraduationCap className="h-3.5 w-3.5" />
-                <span>Replay Onboarding Tutorial</span>
+                <span>Replay tour</span>
               </button>
             </div>
           </section>
@@ -560,7 +721,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {/* Footer */}
         <div className="flex items-center justify-between border-t border-[#232D3F] bg-[#0B0F17] px-5 py-3">
-          <span className="text-xs text-slate-400">{saveMessage ?? ''}</span>
+          <span className="text-xs text-slate-400">{saveMessage ?? 'Changes apply after you click Save.'}</span>
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -577,7 +738,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               className="flex items-center gap-1.5 rounded-md bg-amber-500 px-4 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-40"
             >
               <Save className="h-3.5 w-3.5" />
-              <span>{saving ? 'Saving...' : 'Save Settings'}</span>
+              <span>{saving ? 'Saving...' : 'Save'}</span>
             </button>
           </div>
         </div>

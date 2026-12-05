@@ -16,7 +16,8 @@ takes.ts (camera), set.tsx (which sets/props), look.ts (story mood). Then run re
 | path | what |
 |---|---|
 | src/engine/chars/charparts.ts | 20 characters (LOOKS, SHAPES), body parts, faces, 16 expressions |
-| src/engine/chars/rig.tsx | character rig: poses, walk, grips (cart handle), carrying, gaze, mouth |
+| src/engine/chars/rig.tsx | character rig: poses, walk, grips (cart handle), carrying, gaze, mouth; `Character` draws stick people and hands any `hose_` id to chars_hose |
+| src/engine/chars_hose/ | second character family (rubber-hose cartoon): design.ts (measured proportions), cast.ts (templates + `defineHose`), acts.ts (all stick acts + emotion acts), expr.ts, paint.ts, figure.ts (renderer + camera points). See references/11_HOSE_CHARACTERS.md |
 | src/engine/kits/grocery/store.tsx | grocery interior + shop front + shopping cart + extras |
 | src/engine/kits/downtown/* | 1930s street block (28 shops), cars, parking meters, street clock |
 | src/engine/look/draw.ts | procedural textures (brick, tiles, wallpaper, signs, labels, coins, clock…) |

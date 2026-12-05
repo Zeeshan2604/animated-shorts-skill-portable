@@ -10,7 +10,8 @@ import type {
   WordTiming,
 } from '../src/types/studio';
 import { parseGateOutput } from '../src/utils/studioParser';
-import { transcribeAudioWithGemini } from './geminiService';
+import { isAiReady } from './aiProviders';
+import { transcribeAudioInCloud } from './geminiService';
 import { loadServerSettings } from './settingsService';
 import {
   STUDIO_OUT_DIR,
@@ -150,7 +151,7 @@ export async function detectToolchain(): Promise<ToolchainInfo> {
     ffprobe: Boolean(ffprobeBin),
     whisper: whisperBin,
     remotionReady: fs.existsSync(remotionCli),
-    geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+    geminiConfigured: isAiReady(),
   };
 }
 
@@ -271,11 +272,11 @@ export async function processVoiceoverUpload(params: {
   if (words.length === 0) {
     if (!serverSettings.useGeminiAudioFallback) {
       throw new Error(
-        'Local Whisper binary or model was not found, and Gemini Audio Timestamp Fallback is turned off in Settings.',
+        'Local Whisper was not found, and "Cloud voice timing" is turned off in Settings.',
       );
     }
     const wavBuffer = fs.readFileSync(normalizedWavPath);
-    const tx = await transcribeAudioWithGemini({
+    const tx = await transcribeAudioInCloud({
       audioBuffer: wavBuffer,
       mimeType: 'audio/wav',
       durationSec,
@@ -283,7 +284,7 @@ export async function processVoiceoverUpload(params: {
     });
     words = tx.words;
     transcript = tx.transcript;
-    engineUsed = 'gemini';
+    engineUsed = tx.engine;
   }
 
   fs.writeFileSync(

@@ -3,12 +3,15 @@ import {
   AlertTriangle,
   BookOpen,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ExternalLink,
   Globe,
   Loader2,
   Mic,
   Sparkles,
   Upload,
+  Wand2,
 } from 'lucide-react';
 import { studioApi } from '../api/studioApi';
 import type {
@@ -26,9 +29,19 @@ export interface GenerateSceneOptions {
   researchSources?: OnlineResearchSource[];
 }
 
+type CastStyle = 'auto' | 'stick' | 'hose';
+
 interface ScriptGeneratePanelProps {
   project: ProjectDetail;
   busyAction: string | null;
+  aiReady: boolean;
+  onOpenSettings: () => void;
+  /** Resolves to the new script text, or null when it failed (the app shows the error). */
+  onWriteScript: (
+    topic: string,
+    targetSeconds: number,
+    castStyle: CastStyle,
+  ) => Promise<string | null>;
   onSaveScript: (script: string) => Promise<void>;
   onGenerateScene: (
     script: string,
@@ -42,11 +55,18 @@ interface ScriptGeneratePanelProps {
 export const ScriptGeneratePanel: React.FC<ScriptGeneratePanelProps> = ({
   project,
   busyAction,
+  aiReady,
+  onOpenSettings,
+  onWriteScript,
   onSaveScript,
   onGenerateScene,
   onUploadVoice,
 }) => {
   const [script, setScript] = useState(project.meta.script);
+  const [writerOpen, setWriterOpen] = useState(!project.meta.script.trim());
+  const [topic, setTopic] = useState('');
+  const [targetSeconds, setTargetSeconds] = useState(55);
+  const [castStyle, setCastStyle] = useState<CastStyle>('auto');
   const [moodPrompt, setMoodPrompt] = useState('');
   const [attachments, setAttachments] = useState<AttachedFileRef[]>([]);
   const [checkingLibrary, setCheckingLibrary] = useState(false);
@@ -77,6 +97,16 @@ export const ScriptGeneratePanel: React.FC<ScriptGeneratePanelProps> = ({
     .filter(Boolean).length;
   const estSec = Math.max(1, Math.round(wordCount / 2.8));
   const isBusy = Boolean(busyAction) || checkingLibrary || researching;
+
+  const handleWriteScript = async () => {
+    if (!topic.trim()) return;
+    const next = await onWriteScript(topic.trim(), targetSeconds, castStyle);
+    if (next) {
+      setScript(next);
+      setPreflight(null);
+      setWriterOpen(false);
+    }
+  };
 
   const runPreflightCheck = async (autoGenerateIfReady: boolean) => {
     if (!script.trim()) return;
@@ -154,11 +184,101 @@ export const ScriptGeneratePanel: React.FC<ScriptGeneratePanelProps> = ({
           1. Script to 3D Scene
         </h2>
         <p className="text-xs leading-relaxed text-slate-400">
-          Write your story with <code className="text-slate-300">[shot]</code>{' '}
-          beat markers. Before generating, AI checks all local library rules,
-          guides, and engine kits—and asks you or searches online if anything is
-          missing.
+          Turn a story into an animated scene. Each{' '}
+          <code className="text-slate-300">[shot]</code> tag starts a new
+          camera shot.
         </p>
+      </div>
+
+      {/* AI Script Writer */}
+      <div
+        data-testid="ai-script-writer"
+        className="rounded-md border border-[#2A3750] bg-[#0F1522]"
+      >
+        <button
+          type="button"
+          onClick={() => setWriterOpen((o) => !o)}
+          className="flex w-full items-center justify-between px-3 py-2 text-xs font-medium text-slate-200"
+        >
+          <span className="flex items-center gap-1.5">
+            <Wand2 className="h-3.5 w-3.5 text-amber-400" />
+            No script yet? Let AI write it
+          </span>
+          {writerOpen ? (
+            <ChevronUp className="h-3.5 w-3.5 text-slate-400" />
+          ) : (
+            <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+          )}
+        </button>
+        {writerOpen && (
+          <div className="space-y-2 border-t border-[#1E2736] px-3 pt-2 pb-3">
+            <textarea
+              aria-label="Story topic"
+              value={topic}
+              onChange={(e) => setTopic(e.target.value)}
+              rows={2}
+              placeholder="Topic in one line, e.g. The man who sold the Eiffel Tower twice"
+              className="w-full resize-y rounded border border-[#232D3F] bg-[#0B0F17] px-2.5 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-1 text-[11px] text-slate-400">
+                <span>Length</span>
+                <select
+                  value={targetSeconds}
+                  onChange={(e) => setTargetSeconds(Number(e.target.value))}
+                  className="w-full rounded border border-[#232D3F] bg-[#0B0F17] px-2 py-1.5 text-xs text-slate-100 focus:border-amber-500 focus:outline-none"
+                >
+                  <option value={30}>30 s (short)</option>
+                  <option value={45}>45 s</option>
+                  <option value={55}>55 s (best for Shorts)</option>
+                  <option value={75}>75 s</option>
+                </select>
+              </label>
+              <label className="space-y-1 text-[11px] text-slate-400">
+                <span>Character style</span>
+                <select
+                  value={castStyle}
+                  onChange={(e) => setCastStyle(e.target.value as CastStyle)}
+                  className="w-full rounded border border-[#232D3F] bg-[#0B0F17] px-2 py-1.5 text-xs text-slate-100 focus:border-amber-500 focus:outline-none"
+                >
+                  <option value="auto">Let AI choose</option>
+                  <option value="hose">Hose (rubber-hose cartoon)</option>
+                  <option value="stick">Stick (ball heads)</option>
+                </select>
+              </label>
+            </div>
+            {aiReady ? (
+              <button
+                type="button"
+                disabled={isBusy || !topic.trim()}
+                onClick={() => void handleWriteScript()}
+                data-testid="write-script-btn"
+                className="flex w-full items-center justify-center gap-1.5 rounded-md border border-amber-500/50 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
+              >
+                {busyAction === 'write-script' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Wand2 className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {busyAction === 'write-script' ? 'Writing script...' : 'Write Script'}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="w-full rounded-md border border-[#232D3F] bg-[#0B0F17] px-3 py-1.5 text-xs text-amber-300 hover:border-amber-500/60"
+              >
+                Connect an AI first (Settings)
+              </button>
+            )}
+            <p className="text-[10.5px] text-slate-500">
+              Replaces the script below. One character style per video keeps
+              the look consistent.
+            </p>
+          </div>
+        )}
       </div>
 
       <div className="space-y-2" data-tutorial-target="script-editor">
@@ -189,6 +309,19 @@ export const ScriptGeneratePanel: React.FC<ScriptGeneratePanelProps> = ({
           placeholder="[alley_intro] In Japan, gambling is illegal — unless you find this tiny unmarked window..."
           className="w-full resize-y rounded-md border border-[#232D3F] bg-[#0B0F17] px-3 py-2.5 text-xs leading-relaxed text-slate-100 placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
         />
+        <p className="text-[10.5px] text-slate-500">
+          Saves automatically when you click outside the box. About 2.8 words
+          = 1 second of video.
+          {project.meta.cast?.length ? (
+            <>
+              {' '}
+              Characters:{' '}
+              <span className="font-mono text-slate-400">
+                {project.meta.cast.join(', ')}
+              </span>
+            </>
+          ) : null}
+        </p>
       </div>
 
       <div className="space-y-1.5">
@@ -196,8 +329,10 @@ export const ScriptGeneratePanel: React.FC<ScriptGeneratePanelProps> = ({
           htmlFor="studio-mood-input"
           className="block text-xs font-medium text-slate-200"
         >
-          Mood &amp; Look Prompt{' '}
-          <span className="font-normal text-slate-500">(optional)</span>
+          Mood and look{' '}
+          <span className="font-normal text-slate-500">
+            (optional: time of day, colors, feeling)
+          </span>
         </label>
         <input
           id="studio-mood-input"
@@ -247,8 +382,13 @@ export const ScriptGeneratePanel: React.FC<ScriptGeneratePanelProps> = ({
           className="flex w-full items-center justify-center gap-1.5 rounded-md border border-[#232D3F] bg-[#0B0F17] px-3 py-1.5 text-[11px] font-medium text-slate-300 transition-colors hover:border-slate-500 hover:text-white disabled:opacity-40"
         >
           <BookOpen className="h-3.5 w-3.5 text-slate-400" />
-          <span>Check Library, Rules &amp; Engine First</span>
+          <span>Only check what is missing (no build)</span>
         </button>
+        <p className="text-[10.5px] leading-snug text-slate-500">
+          Generate Scene first checks that every set, prop and character in
+          your script exists. If something is missing it asks you before
+          building. Building takes 1 to 3 minutes.
+        </p>
       </div>
 
       {preflightError && (
@@ -426,7 +566,7 @@ export const ScriptGeneratePanel: React.FC<ScriptGeneratePanelProps> = ({
             <p className="mt-0.5 truncate text-[11px] text-slate-400">
               {project.meta.voiceFile
                 ? `${project.meta.voiceFile} (${project.meta.voiceDuration?.toFixed(1) ?? '—'}s)`
-                : 'Upload .wav or .mp3 for word-level Whisper sync'}
+                : 'Optional: upload narration so captions match each word'}
             </p>
           </div>
 

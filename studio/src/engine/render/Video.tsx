@@ -33,6 +33,9 @@ export type SetOpts = {
   bloom?: {intensity?: number; threshold?: number; radius?: number};
   gradeOff?: boolean;
   volumetric?: () => any;
+  ink?: import('../look/ink').InkOptions;   // per-set ink overrides on top of LOOK_PREM.ink (world sets: contact lines, less far fade)
+  dofScale?: number;                         // background blur multiplier (interiors: the back wall is close, so blur needs more gain)
+  grade?: Partial<Pick<GradeParams, 'sat' | 'vig'>> & {black?: [number, number, number]};   // per-set grade overrides (world sets: measured warm black, lighter vignette)
 };
 const SET_OPTS: SetOpts = (SETM as {SET_OPTS?: SetOpts}).SET_OPTS ?? {};
 const dofAt = (LOOKM as {dofAt?: (rt: number) => number}).dofAt;
@@ -64,7 +67,7 @@ const LAMPS: V3[] = [[0, 2.95, -10], [0, 2.95, -6], [0, 2.95, -2], [0, 2.95, 1.5
 
 const Lights: React.FC<{f: number; extra: string[]; at: THREE.Vector3}> = ({f, extra, at}) => {
   const k = moodAt(f), spotT = useMemo(() => new THREE.Object3D(), []), keyT = useMemo(() => new THREE.Object3D(), []), poolT = useMemo(() => new THREE.Object3D(), []);
-  const sh = shotAt(f), wk = !!INTERIOR && INTERIOR.shots.includes(sh.name), ox = wk ? INTERIOR.centre[0] : Math.max(-40, Math.min(40, at.x)), oz = wk ? INTERIOR.centre[1] : Math.max(2, Math.min(16, at.z));
+  const sh = shotAt(f), wk = !!INTERIOR?.shots?.includes?.(sh.name), ox = wk ? INTERIOR.centre[0] : Math.max(-40, Math.min(40, at.x)), oz = wk ? INTERIOR.centre[1] : Math.max(2, Math.min(16, at.z));
   const sw = extra.includes('sunsweep') ? (sh.t - 0.5) * 2 : 0;   // time-lapse: the sun swings across the street
   const P = LOOK_PREM, IN = wk ? P.interior : null;   // PREMIUM: the workshop is an interior lit by its practical lamp
   keyT.position.set(ox, 0, oz); poolT.position.set(...(IN ? INTERIOR.pool : [2.6, 0, 2.7]) as V3);
@@ -151,7 +154,8 @@ const Post: React.FC<{k: number; focus: number; cInf: number; tod: ReturnType<ty
   }, [camera, scene, noInk]);
   fx.vol?.syncCamera?.(camera as THREE.PerspectiveCamera);
   fx.lens.focus = Math.max(0.2, focus); fx.lens.cInf = cInf; fx.lens.farDim = 0.08;
-  { const G = LOOK_GRADE[tod]; fx.grade.set({...G, sat: [G.sat[0], G.sat[1], XV('hsat', G.sat[2])]}, GRADE_NIGHT, k); }
+  { const SG = SET_OPTS.grade ?? {}, G = {...LOOK_GRADE[tod], ...(SG.sat ? {sat: SG.sat} : {}), ...(SG.vig ? {vig: SG.vig} : {})};
+    fx.grade.set({...G, sat: [G.sat[0], G.sat[1], XV('hsat', G.sat[2])]}, GRADE_NIGHT, k); fx.grade.black = SG.black ?? LOOK_BLACK; }
   fx.bloom.intensity = (SET_OPTS.bloom?.intensity ?? LOOK_BLOOM.intensity) + (SET_OPTS.customLights ? 0 : 0.25 * k);   // LOOK
   // PREMIUM experiments (values move to look.ts once chosen)
   const P = LOOK_PREM;
@@ -160,7 +164,7 @@ const Post: React.FC<{k: number; focus: number; cInf: number; tod: ReturnType<ty
   { camera.updateMatrixWorld(); _sv.copy(anchor).project(camera); }   // subject light pool follows the camera subject on screen
   fx.ao.set({subj: new THREE.Vector2(_sv.x * 0.5 + 0.5, _sv.y * 0.5 + 0.5), pool: [XV('pool', SET_OPTS.customLights ? 0 : P.pool.gain), XV('edge', SET_OPTS.customLights ? 0 : P.pool.edge), XV('poolr', P.pool.radius)], fg: [XV('fg', 0), 0.35, 0.85], focus});
   fx.bloom.luminanceMaterial.threshold = XV('bt', SET_OPTS.bloom?.threshold ?? LOOK_BLOOM.threshold); fx.bloom.intensity *= XV('bi', 1);
-  if (fx.ink) fx.ink.set(P.ink);
+  if (fx.ink) fx.ink.set({...P.ink, ...(SET_OPTS.ink ?? {})});
   if (fx.cv && LOOK_COLOUR) fx.cv.set(LOOK_COLOUR[tod]);
   if (SET_OPTS.gradeOff || X('nograde')) fx.grade.amount = 0; if (X('nolens')) fx.lens.cInf = 0; if (X('nonoise')) fx.noise.blendMode.opacity.value = 0; if (X('nobloom')) fx.bloom.intensity = 0;
   useEffect(() => () => { fx.ink?.dispose?.(); fx.lens?.dispose?.(); fx.ao?.dispose?.(); fx.vol?.dispose?.(); }, [fx]);
@@ -229,7 +233,7 @@ const Inner: React.FC<{f: number; rt: number; width: number; height: number}> = 
         {st.people.map((p, i) => (!p.bg || Math.abs(p.p[0] - cam.x) < 80) && <Character key={i} c={p} f={f} cam={cam} vel={vel[i]} />)}
         <SetAfter d={d} f={f} st={st} cam={cam} vel={vel} tod={tod} />
         {!SET_OPTS.customFX && <FX f={f} people={st.people} carts={st.carts} cam={cam} />}
-        <Post k={k} focus={typeof focusAt === 'function' ? focusAt(rt) : cc.focus} cInf={typeof dofAt === 'function' ? dofAt(rt) : cc.cInf * LOOK_DOF.cInfScale} tod={tod} anchor={cc.anchor} />
+        <Post k={k} focus={typeof focusAt === 'function' ? focusAt(rt) : cc.focus} cInf={typeof dofAt === 'function' ? dofAt(rt) : cc.cInf * LOOK_DOF.cInfScale * (SET_OPTS.dofScale ?? 1)} tod={tod} anchor={cc.anchor} />
       </ThreeCanvas>
       </div>
       {fl > 0 && <AbsoluteFill style={{backgroundColor: '#fff', opacity: fl}} />}

@@ -12,14 +12,16 @@ import {
   type StudioFileKey,
 } from './src/types/studio';
 import { buildEstimatedTimelineTs } from './src/utils/studioParser';
+import type { AiProviderId } from './src/utils/aiProviders';
 import {
   editSelectedPartWithAI,
   generateOrRefineScript,
   generateProjectCode,
   preflightVideoCreation,
   researchGapsOnline,
+  listAiModels,
   runSpecializedAgent,
-  testGeminiConnection,
+  testAiConnection,
 } from './server/geminiService';
 import {
   getServerSettingsStatus,
@@ -107,6 +109,10 @@ app.get('/api/settings', async (_req, res) => {
 app.put('/api/settings', async (req, res) => {
   try {
     const {
+      aiProvider,
+      aiKeys,
+      aiModels,
+      aiBaseUrls,
       geminiModel,
       geminiApiKeyOverride,
       openaiApiKey,
@@ -114,6 +120,10 @@ app.put('/api/settings', async (req, res) => {
       whisperModel,
       useGeminiAudioFallback,
     } = req.body as {
+      aiProvider?: AiProviderId;
+      aiKeys?: Partial<Record<AiProviderId, string>>;
+      aiModels?: Partial<Record<AiProviderId, string>>;
+      aiBaseUrls?: Partial<Record<AiProviderId, string>>;
       geminiModel?: string;
       geminiApiKeyOverride?: string;
       openaiApiKey?: string;
@@ -122,6 +132,10 @@ app.put('/api/settings', async (req, res) => {
       useGeminiAudioFallback?: boolean;
     };
     saveServerSettings({
+      ...(aiProvider !== undefined ? { aiProvider } : {}),
+      ...(aiKeys !== undefined ? { aiKeys } : {}),
+      ...(aiModels !== undefined ? { aiModels } : {}),
+      ...(aiBaseUrls !== undefined ? { aiBaseUrls } : {}),
       ...(geminiModel !== undefined ? { geminiModel } : {}),
       ...(geminiApiKeyOverride !== undefined ? { geminiApiKeyOverride } : {}),
       ...(openaiApiKey !== undefined ? { openaiApiKey } : {}),
@@ -138,16 +152,42 @@ app.put('/api/settings', async (req, res) => {
   }
 });
 
+type AiTestBody = {
+  provider?: string;
+  model?: string;
+  apiKey?: string;
+  apiKeyOverride?: string;
+  baseUrl?: string;
+};
+
+function aiOverrideFromBody(body: AiTestBody) {
+  return {
+    provider: body.provider,
+    model: body.model,
+    apiKey: body.apiKey ?? body.apiKeyOverride,
+    baseUrl: body.baseUrl,
+  };
+}
+
 app.post('/api/settings/test-ai', async (req, res) => {
   try {
-    const { model, apiKeyOverride } = (req.body ?? {}) as {
-      model?: string;
-      apiKeyOverride?: string;
-    };
-    const result = await testGeminiConnection({ model, apiKeyOverride });
+    const result = await testAiConnection(
+      aiOverrideFromBody((req.body ?? {}) as AiTestBody),
+    );
     res.json(result);
   } catch (err) {
     res.status(500).json({ ok: false, model: '', message: errMessage(err) });
+  }
+});
+
+app.post('/api/settings/ai-models', async (req, res) => {
+  try {
+    const result = await listAiModels(
+      aiOverrideFromBody((req.body ?? {}) as AiTestBody),
+    );
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ ok: false, models: [], message: errMessage(err) });
   }
 });
 
