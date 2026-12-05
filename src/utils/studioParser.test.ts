@@ -200,3 +200,135 @@ test('buildEstimatedTimelineTs builds valid timeline.ts with [shot] beats and 1-
   assert.equal(reparsed.words.length, built.words.length);
   assert.ok(reparsed.caps.every(([a, b]) => b - a <= 2));
 });
+
+test('05_fake_atm Scenes 1–3: zero overlap, zero walking-in-place, closed mouths, rear plug-in, workshop, manager & card line', async () => {
+  const fs = await import('node:fs');
+  const tlCode = fs.readFileSync('studio/src/videos/05_fake_atm/timeline.ts', 'utf8');
+  const setCode = fs.readFileSync('studio/src/videos/05_fake_atm/set.tsx', 'utf8');
+  const stageCode = fs.readFileSync('studio/src/videos/05_fake_atm/stage.ts', 'utf8');
+  const takesCode = fs.readFileSync('studio/src/videos/05_fake_atm/takes.ts', 'utf8');
+
+  const tl = parseTimelineSource(tlCode);
+  assert.deepEqual(
+    tl.shotOrder,
+    ['mall_rollin', 'garage_reprogram', 'manager_entrance', 'no_bank_link', 'starter_cash', 'card_line'],
+    '05_fake_atm must contain Scene 1–3 shots in order',
+  );
+  assert.equal(tl.totalFrames, 1020);
+  assert.equal(tl.words[0][0], 'Three');
+  assert.equal(tl.words[tl.words.length - 1][0], 'processed."');
+  assert.equal(getCaptionAtFrame(tl, 0, 0.25), 'three men wheeled');
+
+  const setInfo = parseSetKits(setCode);
+  assert.ok(setInfo.kits.includes('mall_atm'));
+  assert.ok(setInfo.kits.includes('world_room'));
+
+  // Sweep every 2 frames across the entire 240-frame Scene 1
+  let minPairwiseDist = Infinity;
+  let minHeroDist = Infinity;
+  for (let f = 0; f <= 240; f += 2) {
+    const parsed = parseStageSource(stageCode, 'mall_rollin', f);
+    const heroes = parsed.people.filter((p) => !p.bg);
+    const crowd = parsed.people.filter((p) => p.bg);
+    assert.equal(heroes.length, 3, `Expected exactly 3 hero technicians at f=${f}`);
+    assert.ok(crowd.length >= 10, `Expected lively mall crowd (>= 10 shoppers) at f=${f}, got ${crowd.length}`);
+
+    for (const p of parsed.people) {
+      assert.ok(p.who.startsWith('hose_'));
+      assert.notEqual(p.talk, true, `Mouth must stay closed (talk !== true) during narrator VO on ${p.who} at f=${f}`);
+    }
+    for (const h of heroes) {
+      assert.equal(h.expr, 'suspicious', `Expected suspicious expression on ${h.who} at f=${f}`);
+    }
+    for (const c of crowd) {
+      assert.ok(Boolean(c.bag), `Expected mall shopper ${c.who} to carry a shopping bag at f=${f}`);
+    }
+
+    for (let i = 0; i < parsed.people.length; i++) {
+      for (let j = i + 1; j < parsed.people.length; j++) {
+        const a = parsed.people[i];
+        const b = parsed.people[j];
+        const dist = Math.hypot(a.p[0] - b.p[0], a.p[2] - b.p[2]);
+        if (dist < minPairwiseDist) minPairwiseDist = dist;
+        if (!a.bg && !b.bg && dist < minHeroDist) minHeroDist = dist;
+      }
+    }
+  }
+  assert.ok(
+    minPairwiseDist >= 0.72,
+    `All characters (heroes + crowd) must never overlap (min dist >= 0.72m), got ${minPairwiseDist.toFixed(3)}m`,
+  );
+  assert.ok(
+    minHeroDist >= 0.90,
+    `Hero technicians must stay clearly spaced (min dist >= 0.90m), got ${minHeroDist.toFixed(3)}m`,
+  );
+
+  // Verify genuine floor displacement during push/walk (no walking in place) and rock-solid feet when stopped
+  const f10All = parseStageSource(stageCode, 'mall_rollin', 10).people;
+  const f60All = parseStageSource(stageCode, 'mall_rollin', 60).people;
+  const f115All = parseStageSource(stageCode, 'mall_rollin', 115).people;
+  const f142All = parseStageSource(stageCode, 'mall_rollin', 142).people;
+  const f165All = parseStageSource(stageCode, 'mall_rollin', 165).people;
+  const f215All = parseStageSource(stageCode, 'mall_rollin', 215).people;
+
+  const f10 = f10All.filter((p) => !p.bg);
+  const f60 = f60All.filter((p) => !p.bg);
+  const f115 = f115All.filter((p) => !p.bg);
+  const f142 = f142All.filter((p) => !p.bg);
+  const f165 = f165All.filter((p) => !p.bg);
+  const f215 = f215All.filter((p) => !p.bg);
+
+  // Beat 1: All 3 men genuinely move across the floor while wheeling the ATM
+  for (let i = 0; i < 3; i++) {
+    const moved = Math.hypot(f60[i].p[0] - f10[i].p[0], f60[i].p[2] - f10[i].p[2]);
+    assert.ok(moved > 0.45, `${f10[i].who} must actually move across the floor in Beat 1, moved ${moved.toFixed(3)}m`);
+  }
+  // Walking crowd members also genuinely move across the floor (zero walking in place)
+  const walkingCrowd = f10All.filter((p) => p.bg && p.act === 'walk');
+  assert.ok(walkingCrowd.length >= 10);
+  for (const w of walkingCrowd) {
+    const later = f215All.find((p) => p.who === w.who);
+    assert.ok(later, `Expected ${w.who} at f=215`);
+    const moved = Math.hypot(later.p[0] - w.p[0], later.p[2] - w.p[2]);
+    assert.ok(moved > 1.2, `Walking shopper ${w.who} must genuinely walk across floor, moved ${moved.toFixed(3)}m`);
+  }
+
+  assert.equal(f10[0].act, 'push');
+  assert.equal(f10[0].view, 'side');
+  assert.equal(f10[1].act, 'walk');
+  assert.equal(f10[2].act, 'walk');
+  assert.equal(f10[2].view, 'side');
+
+  // Beat 2: tech2 walks around the right side behind the ATM while tech3 holds planted on lookout
+  const tech2FlankMove = Math.hypot(f142[1].p[0] - f115[1].p[0], f142[1].p[2] - f115[1].p[2]);
+  assert.ok(tech2FlankMove > 0.35, `hose_tech2 must walk behind the ATM in Beat 2, moved ${tech2FlankMove.toFixed(3)}m`);
+  assert.equal(f115[2].act, 'lookout');
+  assert.equal(Math.hypot(f142[2].p[0] - f115[2].p[0], f142[2].p[2] - f115[2].p[2]), 0);
+
+  // Beat 3: tech2 crouches behind ATM plugging in wire (dir=-1, plugWire) with zero foot sliding; tech1 & tech3 stay planted on lookout
+  assert.equal(f165[1].act, 'plugWire');
+  assert.equal(f165[1].dir, -1);
+  assert.ok(f165[1].p[2] < -2.25, `Expected hose_tech2 beside rear outlet (z < -2.25), got ${f165[1].p[2]}`);
+  assert.equal(f165[0].act, 'lookout');
+  assert.equal(f165[2].act, 'lookout');
+  for (let i = 0; i < 3; i++) {
+    const drift = Math.hypot(f215[i].p[0] - f165[i].p[0], f215[i].p[2] - f165[i].p[2]);
+    assert.equal(drift, 0, `${f165[i].who} must stay planted in Beat 3, drifted ${drift}`);
+  }
+
+  const takes = parseTakesSource(takesCode, tl);
+  assert.equal(takes.length, 6);
+  assert.deepEqual(
+    takes.map((t) => t.name),
+    ['mall_rollin', 'garage_reprogram', 'manager_entrance', 'no_bank_link', 'starter_cash', 'card_line'],
+  );
+  assert.ok(takes[0].keys.length >= 3, 'Scene 1 should have >= 3 varied camera beats');
+  assert.ok(takes[5].keys.length >= 3, 'Scene 3 card_line should have >= 3 varied camera beats');
+  assert.ok(
+    takes.every((t) => t.keys.every((k) => k.move === 'dolly' && (k.push ?? 1) !== 1)),
+    'Every camera key across Scenes 1–3 should use smooth continuous dolly motion',
+  );
+});
+
+
+

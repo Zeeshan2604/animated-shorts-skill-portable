@@ -278,17 +278,33 @@ export function getCaptionAtFrame(
     .toLowerCase();
 }
 
-function evalSimpleNumberExpr(expr: string, fallback = 0, localFrame = 0): number {
+function evalSimpleNumberExpr(
+  expr: string,
+  fallback = 0,
+  localFrame = 0,
+  vars: Record<string, number> = {},
+): number {
   const walkT = Math.min(1, Math.max(0, localFrame / 90));
-  const clean = expr
-    .trim()
-    .replace(/Math\.PI/g, String(Math.PI))
-    .replace(/\bwalkT\b/g, String(walkT))
-    .replace(/\blf\b/g, String(localFrame));
-  if (/^[0-9.+\-*/()\s]+$/.test(clean)) {
+  const env: Record<string, number> = {
+    walkT,
+    lf: localFrame,
+    ...vars,
+  };
+  let clean = expr.trim();
+  // Replace longer variable names first so e.g. atmX replaces before x
+  const keys = Object.keys(env).sort((a, b) => b.length - a.length);
+  for (const k of keys) {
+    clean = clean.replace(new RegExp(`\\b${k}\\b`, 'g'), `(${env[k]})`);
+  }
+  // Allow safe numeric math expressions + Math.{min,max,abs,sin,cos,pow,floor,ceil,round,PI}
+  const stripped = clean
+    .replace(/Math\.(min|max|abs|sin|cos|pow|floor|ceil|round|PI)\b/g, '')
+    .replace(/\s+/g, '');
+  if (/^[0-9.+\-*/(),?:<>=!&|]+$/.test(stripped)) {
     try {
-      const val = Function(`"use strict"; return (${clean});`)() as number;
-      if (Number.isFinite(val)) return val;
+      const val = Function(`"use strict"; return (${clean});`)() as number | boolean;
+      if (typeof val === 'boolean') return val ? 1 : 0;
+      if (typeof val === 'number' && Number.isFinite(val)) return val;
     } catch {
       return fallback;
     }
@@ -297,13 +313,54 @@ function evalSimpleNumberExpr(expr: string, fallback = 0, localFrame = 0): numbe
   return Number.isFinite(n) ? n : fallback;
 }
 
-function parseVec3(raw: string, localFrame = 0): [number, number, number] {
+function extractNumericConstVars(
+  codeSlice: string,
+  localFrame: number,
+  seedVars: Record<string, number> = {},
+): Record<string, number> {
+  const vars: Record<string, number> = { ...seedVars };
+  const declRe = /\bconst\s+([a-zA-Z_$][a-zA-Z0-9_$]*)\s*(?::\s*number\s*)?=\s*([^;\n]+);/g;
+  let m: RegExpExecArray | null;
+  while ((m = declRe.exec(codeSlice)) !== null) {
+    const name = m[1];
+    const rhs = m[2].trim();
+    if (name === 's' || name === 'P' || name === 'K' || rhs.startsWith('[') || rhs.startsWith('{') || rhs.startsWith("'") || rhs.startsWith('"')) {
+      continue;
+    }
+    const v = evalSimpleNumberExpr(rhs, Number.NaN, localFrame, vars);
+    if (Number.isFinite(v)) {
+      vars[name] = v;
+    }
+  }
+  return vars;
+}
+
+function parseVec3(
+  raw: string,
+  localFrame = 0,
+  vars: Record<string, number> = {},
+): [number, number, number] {
   const inner = raw.replace(/^\[|\]$/g, '');
-  const parts = inner.split(',');
+  // Split on top-level commas (respecting parentheses like Math.min(1, ...))
+  const parts: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i];
+    if (ch === '(' || ch === '[') depth++;
+    else if (ch === ')' || ch === ']') depth = Math.max(0, depth - 1);
+    if (ch === ',' && depth === 0) {
+      parts.push(cur);
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur.length) parts.push(cur);
   return [
-    evalSimpleNumberExpr(parts[0] ?? '0', 0, localFrame),
-    evalSimpleNumberExpr(parts[1] ?? '0', 0, localFrame),
-    evalSimpleNumberExpr(parts[2] ?? '0', 0, localFrame),
+    evalSimpleNumberExpr(parts[0] ?? '0', 0, localFrame, vars),
+    evalSimpleNumberExpr(parts[1] ?? '0', 0, localFrame, vars),
+    evalSimpleNumberExpr(parts[2] ?? '0', 0, localFrame, vars),
   ];
 }
 
@@ -341,6 +398,7 @@ function splitTopLevelObjects(argsText: string): string[] {
 function parsePersonObject(
   objText: string,
   localFrame: number,
+  vars: Record<string, number> = {},
 ): ParsedPerson | null {
   const whoMatch = objText.match(/who\s*:\s*['"]([a-zA-Z0-9_]+)['"]/);
   if (!whoMatch) return null;
@@ -351,11 +409,12 @@ function parsePersonObject(
   if (posIdx !== -1) {
     const br = objText.indexOf('[', posIdx);
     const vecStr = extractBalanced(objText, br, '[', ']');
-    if (vecStr) p = parseVec3(vecStr, localFrame);
+    if (vecStr) p = parseVec3(vecStr, localFrame, vars);
   }
 
   let act = 'idle';
   let expr = 'neutral';
+  let activeStepStart = 0;
 
   const actMatch = objText.match(/\bact\s*:\s*['"]([a-zA-Z0-9_]+)['"]/);
   if (actMatch) act = actMatch[1];
@@ -378,49 +437,109 @@ function parsePersonObject(
       for (const sm of stepMatches) {
         const frameExpr = sm[1].trim();
         const threshold = /^\d/.test(frameExpr)
-          ? evalSimpleNumberExpr(frameExpr, 0)
-          : 24; // symbolic word offset fallback
+          ? evalSimpleNumberExpr(frameExpr, 0, localFrame, vars)
+          : evalSimpleNumberExpr(frameExpr, 24, localFrame, vars);
         if (localFrame >= threshold) {
           act = sm[2];
           if (sm[3]) expr = sm[3];
+          activeStepStart = threshold;
         }
       }
     }
   }
 
-  const gazeMatch = objText.match(/\bgaze\s*:\s*['"]([a-zA-Z0-9_]+)['"]/);
+  let gaze: [number, number, number] | 'cam' | undefined;
+  const gazeStrMatch = objText.match(/\bgaze\s*:\s*['"]([a-zA-Z0-9_]+)['"]/);
+  if (gazeStrMatch && gazeStrMatch[1] === 'cam') {
+    gaze = 'cam';
+  } else {
+    const gazeArrIdx = objText.search(/\bgaze\s*:\s*\[/);
+    if (gazeArrIdx !== -1) {
+      const br = objText.indexOf('[', gazeArrIdx);
+      const vecStr = extractBalanced(objText, br, '[', ']');
+      if (vecStr) gaze = parseVec3(vecStr, localFrame, vars);
+    }
+  }
+
+  const viewMatch = objText.match(/\bview\s*:\s*['"](front|side|back|auto)['"]/);
+  let view: 'front' | 'side' | 'back' | undefined;
+  if (viewMatch && viewMatch[1] !== 'auto') {
+    view = viewMatch[1] as 'front' | 'side' | 'back';
+  } else {
+    // Support ternary view expression like: view: lf < 108 ? 'side' : 'front'
+    const viewTernary = objText.match(/\bview\s*:\s*([^,\n}]+)\?\s*['"](front|side|back)['"]\s*:\s*['"](front|side|back)['"]/);
+    if (viewTernary) {
+      const cond = evalSimpleNumberExpr(viewTernary[1].trim(), 0, localFrame, vars);
+      view = (cond ? viewTernary[2] : viewTernary[3]) as 'front' | 'side' | 'back';
+    }
+  }
+
+  let dir: 1 | -1 | undefined;
+  const dirMatch = objText.match(/\bdir\s*:\s*([^,\n}]+)/);
+  if (dirMatch) {
+    const dv = evalSimpleNumberExpr(dirMatch[1], 0, localFrame, vars);
+    if (dv === 1 || dv === -1) dir = dv;
+  }
+
+  const lookMatch = objText.match(/\blook\s*:\s*([^,\n}]+)/);
+  const look = lookMatch
+    ? evalSimpleNumberExpr(lookMatch[1], Number.NaN, localFrame, vars)
+    : Number.NaN;
+
   const ryMatch = objText.match(/\bry\s*:\s*([^,}\n]+)/);
   const sit = /\bsit\s*:\s*true\b/.test(objText);
   const basket = /\bbasket\s*:\s*true\b/.test(objText);
+  const bagStrMatch = objText.match(/\bbag\s*:\s*['"](#[0-9a-fA-F]{3,8})['"]/);
+  const bagBool = /\bbag\s*:\s*true\b/.test(objText);
+  const bag: string | boolean | undefined = bagStrMatch ? bagStrMatch[1] : bagBool ? true : undefined;
+  const bg = /\bbg\s*:\s*true\b/.test(objText);
   const gloves = /\bgloves\s*:\s*true\b/.test(objText);
   const watch = /\bwatch\s*:\s*true\b/.test(objText);
+  const talk = /\btalk\s*:\s*true\b/.test(objText);
+  const sweat = /\bsweat\s*:\s*true\b/.test(objText);
+  const steam = /\bsteam\s*:\s*true\b/.test(objText);
+  const flushMatch = objText.match(/\bflush\s*:\s*([0-9.]+)/);
 
   return {
     who,
     p,
     act,
     expr,
-    gaze: gazeMatch ? gazeMatch[1] : undefined,
-    ry: ryMatch ? evalSimpleNumberExpr(ryMatch[1], 0) : undefined,
+    gaze,
+    ...(view ? { view } : {}),
+    ...(dir ? { dir } : {}),
+    ...(Number.isFinite(look) ? { look } : {}),
+    ry: ryMatch ? evalSimpleNumberExpr(ryMatch[1], 0, localFrame, vars) : undefined,
     ...(sit ? { sit: true } : {}),
     ...(basket ? { basket: true } : {}),
+    ...(bag !== undefined ? { bag } : {}),
+    ...(bg ? { bg: true } : {}),
     ...(gloves ? { gloves: true } : {}),
     ...(watch ? { watch: true } : {}),
+    ...(talk ? { talk: true } : {}),
+    ...(sweat ? { sweat: true } : {}),
+    ...(steam ? { steam: true } : {}),
+    ...(flushMatch ? { flush: Number(flushMatch[1]) } : {}),
+    lf: Math.max(0, localFrame - activeStepStart),
   };
 }
 
-function parseCarObject(objText: string): ParsedCar | null {
+function parseCarObject(
+  objText: string,
+  localFrame = 0,
+  vars: Record<string, number> = {},
+): ParsedCar | null {
   const posIdx = objText.search(/\bp\s*:\s*\[/);
   if (posIdx === -1) return null;
   const br = objText.indexOf('[', posIdx);
   const vecStr = extractBalanced(objText, br, '[', ']');
   if (!vecStr) return null;
-  const p = parseVec3(vecStr);
+  const p = parseVec3(vecStr, localFrame, vars);
   const ryMatch = objText.match(/\bry\s*:\s*([^,}\n]+)/);
   const colMatch = objText.match(/\bcol\s*:\s*['"](#[0-9a-fA-F]{3,8})['"]/);
   return {
     p,
-    ry: ryMatch ? evalSimpleNumberExpr(ryMatch[1], Math.PI) : Math.PI,
+    ry: ryMatch ? evalSimpleNumberExpr(ryMatch[1], Math.PI, localFrame, vars) : Math.PI,
     col: colMatch ? colMatch[1] : '#2f4f6a',
   };
 }
@@ -432,11 +551,12 @@ export function parseStageSource(
 ): { people: ParsedPerson[]; cars: ParsedCar[] } {
   const switchIdx = code.indexOf('switch');
   const preamble = switchIdx !== -1 ? code.slice(0, switchIdx) : code;
+  const preambleVars = extractNumericConstVars(preamble, localFrame);
 
   const cars: ParsedCar[] = [];
   for (const args of extractPushCalls(preamble, 'K')) {
     for (const obj of splitTopLevelObjects(args)) {
-      const car = parseCarObject(obj);
+      const car = parseCarObject(obj, localFrame, preambleVars);
       if (car) cars.push(car);
     }
   }
@@ -444,33 +564,34 @@ export function parseStageSource(
   const people: ParsedPerson[] = [];
   for (const args of extractPushCalls(preamble, 'P')) {
     for (const obj of splitTopLevelObjects(args)) {
-      const person = parsePersonObject(obj, localFrame);
+      const person = parsePersonObject(obj, localFrame, preambleVars);
       if (person) people.push(person);
     }
   }
 
-  // Extract matching case block
+  // Extract matching case block (do not terminate early on multi-line object literals ending with `});` or `},`)
   const caseRegex = new RegExp(
-    `case\\s+['"]${shotName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}['"]\\s*:([\\s\\S]*?)(?:break;|case\\s+['"]|default\\s*:|\\n\\s*\\})`,
+    `case\\s+['"]${shotName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}['"]\\s*:([\\s\\S]*?)(?:break;|case\\s+['"]|default\\s*:|\\n\\s*\\}(?!\\s*[),;]))`,
   );
   let caseMatch = code.match(caseRegex);
   if (!caseMatch) {
     // Fall back to first case if requested shot doesn't have an explicit case yet
     caseMatch = code.match(
-      /case\s+['"][^'"]+['"]\s*:([\s\S]*?)(?:break;|case\s+['"]|default\s*:|\n\s*\})/,
+      /case\s+['"][^'"]+['"]\s*:([\s\S]*?)(?:break;|case\s+['"]|default\s*:|\n\s*\}(?!\s*[),;]))/,
     );
   }
   if (caseMatch) {
     const body = caseMatch[1];
+    const caseVars = extractNumericConstVars(body, localFrame, preambleVars);
     for (const args of extractPushCalls(body, 'P')) {
       for (const obj of splitTopLevelObjects(args)) {
-        const person = parsePersonObject(obj, localFrame);
+        const person = parsePersonObject(obj, localFrame, caseVars);
         if (person) people.push(person);
       }
     }
     for (const args of extractPushCalls(body, 'K')) {
       for (const obj of splitTopLevelObjects(args)) {
-        const car = parseCarObject(obj);
+        const car = parseCarObject(obj, localFrame, caseVars);
         if (car) cars.push(car);
       }
     }
@@ -511,15 +632,17 @@ export function parseTakesSource(
           const args = splitTopLevelArgs(inner);
           if (args.length < 6) continue;
 
-          // Resolve time expression (R.intro, T('intro', 'test'), or numeric)
+          // Resolve time expression (R.intro, R.intro + 4.5, T('intro', 'test'), or numeric)
           const timeExpr = args[0].trim();
           let time = 0;
-          const rMatch = timeExpr.match(/^R\.([a-zA-Z0-9_]+)$/);
+          const rMatch = timeExpr.match(/^R\.([a-zA-Z0-9_]+)(?:\s*([+-])\s*([0-9.]+))?$/);
           const tMatch = timeExpr.match(
             /^T\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]\s*\)/,
           );
           if (rMatch) {
-            time = timeline.shotReal[rMatch[1]] ?? 0;
+            const baseSec = timeline.shotReal[rMatch[1]] ?? 0;
+            const delta = rMatch[3] ? Number(rMatch[3]) * (rMatch[2] === '-' ? -1 : 1) : 0;
+            time = baseSec + delta;
           } else if (tMatch) {
             const shotStartSec = timeline.shotReal[tMatch[1]] ?? 0;
             const needle = tMatch[2].toLowerCase();
@@ -547,17 +670,20 @@ export function parseTakesSource(
 
           let dof = RICKS_BLUR_DEFAULT_DOF[size];
           let push: number | undefined;
+          let arc: number | undefined;
           let move: string | undefined;
           if (args[6]) {
             const dofM = args[6].match(/\bdof\s*:\s*([0-9.]+)/);
             if (dofM) dof = Number(dofM[1]);
             const pushM = args[6].match(/\bpush\s*:\s*([0-9.]+)/);
             if (pushM) push = Number(pushM[1]);
+            const arcM = args[6].match(/\barc\s*:\s*(-?[0-9.]+)/);
+            if (arcM) arc = Number(arcM[1]);
             const moveM = args[6].match(/\bmove\s*:\s*['"]([^'"]+)['"]/);
             if (moveM) move = moveM[1];
           }
 
-          keys.push({ time, subject, size, az, el, fov, dof, push, move });
+          keys.push({ time, subject, size, az, el, fov, dof, push, arc, move });
         }
       }
     }
@@ -629,6 +755,7 @@ export function parseSetKits(code: string): {
   voicePath: string | null;
 } {
   const kits: string[] = [];
+  if (/MALL_ROOM|HeroFakeAtm|NY_ATM_ROOM|SHOPPING MALL/i.test(code)) kits.push('mall_atm');
   if (/tokyo_alley|TokyoAlley|PRIZE HALL|PACHINKO/i.test(code)) kits.push('tokyo_alley');
   if (/pachinko_hall|PachinkoHall|PRIZE COUNTER/i.test(code)) kits.push('pachinko_hall');
   if (/kits\/downtown|<Town\b/.test(code)) kits.push('downtown');
@@ -762,7 +889,7 @@ export function buildEstimatedTimelineTs(
     while (
       j + 1 < words.length &&
       j - i < 2 &&
-      !/[,.?!;:]$/.test(words[j][0]) &&
+      !/[,.?!;:]["'\u201d\u2019]?$/.test(words[j][0]) &&
       words[j + 1][1] - words[j][2] <= 0.25
     ) {
       j++;

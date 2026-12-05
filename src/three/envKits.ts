@@ -10,6 +10,7 @@ import {
   rcMat,
   type RcMatKind,
 } from './rcMaps';
+import { buildMallAtmHeistSet } from './mallAtmKit';
 
 /**
  * Custom Rick's Clips wet-pavement planar Reflector shader:
@@ -2608,12 +2609,18 @@ export function buildAllEnvironmentKits(
   tod: TodName,
 ): THREE.Group {
   const root = new THREE.Group();
+  const hasMallAtm = kits.includes('mall_atm');
   const hasTokyo = kits.includes('tokyo_alley');
   const hasPachinko = kits.includes('pachinko_hall');
   const hasDowntown = kits.includes('downtown');
   const hasGrocery = kits.includes('grocery');
   const hasSuburb = kits.includes('suburb');
   const hasCamp = kits.includes('camp');
+
+  if (hasMallAtm) {
+    root.add(buildMallAtmHeistSet(maxAniso));
+    return root;
+  }
 
   if (hasTokyo || hasPachinko) {
     if (hasTokyo) root.add(buildTokyoAlleyAndStreet(maxAniso));

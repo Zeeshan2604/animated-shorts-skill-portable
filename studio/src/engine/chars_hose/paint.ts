@@ -66,7 +66,7 @@ export function headHalfW(B: SB, u: number) {
 }
 function hairCap(g: G, B: SB, L: HoseLook, view: HView) {
   const hw = B.headW / 2, hh = B.headH, top = -hh / 2, st = L.hair.style, col = L.hair.color;
-  if (st === 'bald' || st === 'tuft') return;
+  if (st === 'bald' || st === 'tuft' || st === 'cap') return;
   const back = view === 'back';
   const edge = st === 'flat' ? 0.3 : st === 'slick' ? 0.24 : st === 'curly' ? 0.2 : 0.3;      // hairline height at the temples
   g.save(); spline(g, headPts(B)); g.clip();
@@ -124,6 +124,38 @@ function hairOuter(g: G, B: SB, L: HoseLook, view: HView, behind: boolean) {
     g.strokeStyle = shade(col, 0.7); g.lineWidth = w * 0.6; line(g, [[-hw * 0.12, top - hh * 0.02], [-hw * 0.05, top + hh * 0.03]]); g.stroke();
   }
   if (st === 'flat') { g.beginPath(); g.rect(-hw * 0.62, top - hh * 0.06, hw * 1.24, hh * 0.14); fillInk(g, col, B.inkThin); }
+  if (st === 'cap') {
+    const capY = top + hh * 0.24;
+    // Peaked technician work cap crown hugging skull + visor brim
+    g.beginPath();
+    g.moveTo(-hw * 0.96, capY);
+    g.bezierCurveTo(-hw * 1.0, top - hh * 0.06, -hw * 0.45, top - hh * 0.14, 0, top - hh * 0.13);
+    g.bezierCurveTo(hw * 0.45, top - hh * 0.14, hw * 1.0, top - hh * 0.06, hw * 0.96, capY);
+    g.quadraticCurveTo(0, capY - hh * 0.05, -hw * 0.96, capY);
+    g.closePath();
+    fillInk(g, col, B.inkThin * 1.25);
+    // Subtle front bank-tech patch on cap crown
+    if (view !== 'back') {
+      g.beginPath(); g.roundRect(-hw * 0.22, top + hh * 0.01, hw * 0.44, hh * 0.12, 0.008);
+      fillInk(g, '#e8eff7', B.inkThin * 0.65);
+      line(g, [[-hw * 0.12, top + hh * 0.07], [hw * 0.12, top + hh * 0.07]]); ink(g, B.inkThin * 0.75, '#2d8b8a');
+    }
+    // Visor / brim
+    g.beginPath();
+    if (view === 'side') {
+      g.moveTo(-hw * 0.2, capY - hh * 0.02);
+      g.quadraticCurveTo(hw * 0.72, capY - hh * 0.08, hw * 1.26, capY + hh * 0.04);
+      g.quadraticCurveTo(hw * 0.65, capY + hh * 0.10, -hw * 0.2, capY + hh * 0.04);
+      g.closePath();
+    } else {
+      g.moveTo(-hw * 1.04, capY + hh * 0.02);
+      g.quadraticCurveTo(0, capY - hh * 0.09, hw * 1.04, capY + hh * 0.02);
+      g.quadraticCurveTo(0, capY + hh * 0.09, -hw * 1.04, capY + hh * 0.02);
+      g.closePath();
+    }
+    fillInk(g, shade(col, 0.78), B.inkThin * 1.15);
+    return;
+  }
   const n = L.hair.wisps, wc = st === 'bald' ? L.hair.color : shade(col, 0.95);
   for (let i = 0; i < n; i++) {
     const s = i % 2 ? 1 : -1, u = 0.06 + 0.07 * Math.floor(i / 2);
@@ -358,10 +390,10 @@ export function extraTex(B: SB, kind: ExtraK, variant: number): HTex {
 /** torso card. Anchor = hip centre; the torso runs from the hip line (y = 0) up to the neck (y = -torsoH). */
 export function torsoTex(B: SB, view: HView): HTex {
   const L = B.look, O = L.outfit, th = B.torsoH, sideK = view === 'side' ? 0.8 : 1;
-  const [w0, w1, w2] = B.torsoW.map((v) => v * sideK), dressDrop = O.kind === 'dress' ? 0.13 : 0;
-  const W = Math.max(w1, w2) * 1.35 + 0.04, up = th + 0.03, down = 0.05 + dressDrop;
+  const [w0, w1, w2] = B.torsoW.map((v) => v * sideK), dressDrop = O.kind === 'dress' ? 0.13 : O.kind === 'robe' ? 0.16 : 0;
+  const W = Math.max(w1, w2) * 1.38 + 0.04, up = th + 0.03, down = 0.05 + dressDrop;
   return mk(`torso|${lookKey(L)}|${view}`, W, up + down, W / 2, up, PPM.body, (g) => {
-    const flare = B.torsoShape === 'flare' || O.kind === 'dress' || O.kind === 'top';
+    const flare = B.torsoShape === 'flare' || O.kind === 'dress' || O.kind === 'top' || O.kind === 'robe';
     const fwd = view === 'side' ? 0.012 : 0;
     const P: V2[] = flare
       ? [[-w0 / 2 + fwd, -th], [w0 / 2 + fwd, -th], [w1 / 2 + fwd * 0.5, -th * 0.5], [w2 / 2, 0.02 + dressDrop], [0, 0.03 + dressDrop], [-w2 / 2, 0.02 + dressDrop], [-w1 / 2 + fwd * 0.5, -th * 0.5]]
@@ -380,13 +412,57 @@ export function torsoTex(B: SB, view: HView): HTex {
       for (let i = 0; i < 3; i++) { ell(g, fwd + 0.008, vy + 0.025 + i * (Math.abs(vy) - 0.03) / 3, 0.0055, 0.0055); fillInk(g, shade(O.main, 0.75), bw * 0.5); }
       if (O.kind === 'suit') for (const s of [-1, 1]) { line(g, [[s * vx * 1.05 + fwd, -th], [s * vx * 0.25 + fwd, vy - 0.005], [s * w1 * 0.36 + fwd, -th * 0.55]]); ink(g, bw * 0.9); }
     }
+    if (front && O.kind === 'uniform') {
+      // Bank technician work shirt: center button placket, chest utility pocket with pens, clipped ID badge
+      const px = fwd;
+      g.beginPath(); g.rect(px - 0.011, -th, 0.022, th + 0.01);
+      g.fillStyle = shade(O.main, 0.88); g.fill();
+      line(g, [[px - 0.011, -th], [px - 0.011, 0]]); ink(g, bw * 0.65);
+      line(g, [[px + 0.011, -th], [px + 0.011, 0]]); ink(g, bw * 0.65);
+      for (let i = 0; i < 4; i++) {
+        ell(g, px, -th * 0.78 + i * th * 0.19, 0.0048, 0.0048);
+        fillInk(g, O.second, bw * 0.45);
+      }
+      // Left-chest utility pocket + pen tops
+      const pkx = px - w1 * 0.26, pky = -th * 0.68, pkw = w1 * 0.21, pkh = th * 0.24;
+      g.beginPath(); g.rect(pkx + pkw * 0.22, pky - 0.016, 0.006, 0.02); fillInk(g, '#e4b84a', bw * 0.35);
+      g.beginPath(); g.rect(pkx + pkw * 0.55, pky - 0.014, 0.006, 0.018); fillInk(g, '#c83a32', bw * 0.35);
+      g.beginPath(); g.roundRect(pkx, pky, pkw, pkh, 0.005); fillInk(g, shade(O.main, 0.84), bw * 0.7);
+      // Right-chest clipped Bank Tech ID badge
+      if (L.badge) {
+        const bx = px + w1 * 0.09, by = -th * 0.72, bwCard = w1 * 0.23, bhCard = th * 0.28;
+        g.beginPath(); g.roundRect(bx, by, bwCard, bhCard, 0.006); fillInk(g, '#faf8f2', bw * 0.72);
+        g.beginPath(); g.rect(bx + 0.002, by + 0.002, bwCard - 0.004, bhCard * 0.32); g.fillStyle = '#2d8b8a'; g.fill();
+        g.beginPath(); g.rect(bx + bwCard * 0.14, by + bhCard * 0.45, bwCard * 0.32, bhCard * 0.36); g.fillStyle = '#7b95b5'; g.fill();
+        line(g, [[bx + bwCard * 0.54, by + bhCard * 0.56], [bx + bwCard * 0.86, by + bhCard * 0.56]]); ink(g, bw * 0.5, '#3b485c');
+        line(g, [[bx + bwCard * 0.54, by + bhCard * 0.74], [bx + bwCard * 0.82, by + bhCard * 0.74]]); ink(g, bw * 0.5, '#3b485c');
+      }
+    }
+    if (front && O.kind === 'robe') {
+      // Judicial black robe: crisp white throat V + draped front pleats
+      const vx = w0 * 0.28, vy = -th * 0.62;
+      g.beginPath(); g.moveTo(-vx + fwd, -th - 0.01); g.lineTo(fwd, vy); g.lineTo(vx + fwd, -th - 0.01); g.closePath();
+      fillInk(g, O.second, bw * 0.8);
+      line(g, [[fwd, vy], [fwd, 0.03 + dressDrop]]); ink(g, bw * 0.9, '#3e4256');
+      for (const s of [-1, 1]) {
+        line(g, [[fwd + s * w0 * 0.22, -th * 0.88], [fwd + s * w2 * 0.26, 0.02 + dressDrop]]); ink(g, bw * 0.65, '#3b3e52');
+        line(g, [[fwd + s * w0 * 0.38, -th * 0.82], [fwd + s * w2 * 0.42, 0.02 + dressDrop]]); ink(g, bw * 0.55, '#343648');
+      }
+    }
     if (front && (O.kind === 'tee' || O.kind === 'sweater')) { g.beginPath(); g.ellipse(fwd, -th, w0 * 0.3, th * 0.12, 0, 0, Math.PI); fillInk(g, O.kind === 'tee' ? L.skin : shade(O.main, 0.85), bw); }
     if (front && (O.kind === 'top' || O.kind === 'dress')) { line(g, [[fwd, -th], [fwd, -th * 0.55]]); ink(g, bw * 0.7); }
-    // waistband / hem band
-    const by = O.kind === 'dress' ? -0.015 : (flare ? 0.02 + dressDrop - B.bandH : -B.bandH * 0.7);
-    g.beginPath(); g.rect(-W, by, W * 2, O.kind === 'dress' ? B.bandH * 0.8 : B.bandH * 2); g.fillStyle = O.band; g.fill();
-    line(g, [[-W, by], [W, by]]); ink(g, bw * 0.9);
-    if (O.kind === 'sweater') for (let i = -6; i <= 6; i++) { line(g, [[i * w2 * 0.08, by], [i * w2 * 0.08, by + B.bandH * 2]]); ink(g, bw * 0.4, shade(O.band, 0.7)); }
+    // waistband / utility belt / hem band
+    if (O.kind !== 'robe') {
+      const by = O.kind === 'dress' ? -0.015 : (flare ? 0.02 + dressDrop - B.bandH : -B.bandH * 0.7);
+      g.beginPath(); g.rect(-W, by, W * 2, O.kind === 'dress' ? B.bandH * 0.8 : B.bandH * 2); g.fillStyle = O.band; g.fill();
+      line(g, [[-W, by], [W, by]]); ink(g, bw * 0.9);
+      if (front && O.kind === 'uniform') {
+        // Metallic silver belt buckle + belt loops
+        g.beginPath(); g.roundRect(fwd - 0.022, by + 0.004, 0.044, B.bandH * 0.95, 0.005); fillInk(g, '#cfd8e4', bw * 0.75);
+        g.beginPath(); g.rect(fwd - 0.011, by + 0.009, 0.022, B.bandH * 0.55); fillInk(g, O.band, bw * 0.45);
+      }
+      if (O.kind === 'sweater') for (let i = -6; i <= 6; i++) { line(g, [[i * w2 * 0.08, by], [i * w2 * 0.08, by + B.bandH * 2]]); ink(g, bw * 0.4, shade(O.band, 0.7)); }
+    }
     if (O.kind === 'dress') { g.strokeStyle = shade(O.main, 0.8); g.lineWidth = bw * 0.6; for (const s of [-0.5, 0, 0.5]) { line(g, [[s * w1 * 0.4, 0.0], [s * w2 * 0.55, 0.02 + dressDrop]]); g.stroke(); } }
     g.restore();
     path(); ink(g, B.ink);
@@ -416,36 +492,135 @@ export function neckTex(B: SB, view: HView): HTex | null {
   });
 }
 
-// ---------- hands (anchor = wrist; fingers point DOWN, +y in the canvas) ----------
+// ---------- hands (anchor = wrist; fingers point DOWN, +y in canvas; -x = anatomical thumb/inward side) ----------
 export function handTex(B: SB, kind: HoseHand): HTex {
-  const L = B.look, s = B.hand, W = s * 2.2, up = s * 0.35, down = s * 1.25;
-  return mk(`hand|${L.skin}|${kind}|${s.toFixed(4)}|${B.inkThin.toFixed(4)}`, W, up + down, W / 2, up, PPM.hand, (g) => {
-    const lw = B.inkThin * 1.3, sk = L.skin;
-    const finger = (x: number, y: number, ang: number, len: number, wd: number) => {   // capsule finger from (x, y) along ang (0 = down)
-      g.save(); g.translate(x, y); g.rotate(-ang); g.beginPath(); g.roundRect(-wd / 2, 0, wd, len, wd / 2); fillInk(g, sk, lw); g.restore();
+  const L = B.look, s = B.hand, W = s * 2.2, up = s * 0.38, down = s * 1.25;
+  return mk(`hand2|${L.skin}|${kind}|${s.toFixed(4)}|${B.inkThin.toFixed(4)}`, W, up + down, W / 2, up, PPM.hand, (g) => {
+    const lw = B.inkThin * 1.25, sk = L.skin;
+    const fw = s * 0.165, py = s * 0.35;
+
+    // Two-pass unified silhouette helper: strokes outer ink contour first, then fills solid skin with zero seam cuts across palm/wrist!
+    const drawUnified = (shapes: Array<() => void>) => {
+      g.strokeStyle = PAL.ink;
+      g.lineWidth = lw * 2.05;
+      g.lineJoin = 'round';
+      g.lineCap = 'round';
+      for (const fn of shapes) { g.save(); fn(); g.stroke(); g.restore(); }
+      g.fillStyle = sk;
+      for (const fn of shapes) { g.save(); fn(); g.fill(); g.restore(); }
     };
-    const palm = (rx: number, ry: number, cy: number) => { ell(g, 0, cy, rx, ry); fillInk(g, sk, lw); };
-    const cuff = () => { g.beginPath(); g.roundRect(-s * 0.2, -s * 0.12, s * 0.4, s * 0.2, s * 0.06); fillInk(g, sk, lw); };
-    const fw = s * 0.19, py = s * 0.42;
+    const capPath = (x: number, y: number, ang: number, len: number, wd: number) => () => {
+      g.translate(x, y); g.rotate(-ang); g.beginPath(); g.roundRect(-wd / 2, -wd * 0.25, wd, len + wd * 0.25, wd / 2);
+    };
+    const wristPath = () => {
+      g.beginPath(); g.roundRect(-s * 0.13, -s * 0.08, s * 0.26, s * 0.28, s * 0.08);
+    };
+    const palmPath = (rx: number, ry: number, cy: number) => () => {
+      g.beginPath(); g.ellipse(0, cy, rx, ry, 0, 0, Math.PI * 2);
+    };
+
     switch (kind) {
-      case 'open': case 'claw': {   // sheet: big four-finger cartoon hand
-        cuff(); finger(-s * 0.3, py, -0.9, s * 0.42, fw);
-        const angs = [0.42, 0.14, -0.14, -0.42];
-        angs.forEach((a, i) => { const len = s * (i === 1 || i === 2 ? 0.66 : 0.56); if (kind === 'claw') { finger(Math.sin(a) * s * 0.28, py + s * 0.12, a, len * 0.55, fw); finger(Math.sin(a) * s * 0.28 + Math.sin(a) * len * 0.5, py + s * 0.12 + len * 0.48, a - 0.9, len * 0.32, fw * 0.95); } else finger(Math.sin(a) * s * 0.2, py + s * 0.05, a, len, fw); });
-        palm(s * 0.36, s * 0.32, py); break;
+      case 'open':
+      case 'claw': {
+        const curl = kind === 'claw' ? 0.78 : 1.0;
+        const fingers: Array<[number, number, number, number]> = [
+          [-s * 0.18, py + s * 0.12, -0.18, s * 0.44 * curl],
+          [-s * 0.05, py + s * 0.14, -0.05, s * 0.50 * curl],
+          [s * 0.08, py + s * 0.13, 0.08, s * 0.47 * curl],
+          [s * 0.20, py + s * 0.10, 0.22, s * 0.37 * curl],
+        ];
+        // Thumb emerges naturally from the inward (-x) side of the palm, angling down-inward (never backwards!)
+        const shapes: Array<() => void> = [
+          wristPath,
+          palmPath(s * 0.30, s * 0.27, py),
+          capPath(-s * 0.22, py - s * 0.02, -0.62, s * 0.34, fw * 1.04),
+          ...fingers.map(([fx, fy0, a, len]) => capPath(fx, fy0, a, len, fw * 0.94)),
+        ];
+        drawUnified(shapes);
+        // Crisp short finger-division lines (only between fingers, never slicing across the palm!)
+        for (let i = 0; i < 3; i++) {
+          const mx = (-s * 0.115 + i * s * 0.125);
+          line(g, [[mx, py + s * 0.17], [mx + (i - 1) * s * 0.03, py + s * 0.42 * curl]]);
+          ink(g, lw * 0.68);
+        }
+        // Subtle anatomical thumb-pad crease inside palm
+        g.beginPath();
+        g.arc(-s * 0.14, py + s * 0.04, s * 0.14, -0.35, 1.05);
+        ink(g, lw * 0.62);
+        break;
       }
-      case 'relax': case 'tips': {
-        cuff(); palm(s * 0.3, s * 0.34, py);
-        for (let i = 0; i < 4; i++) finger(-s * 0.2 + i * s * 0.13, py + s * 0.12, kind === 'tips' ? 0.02 : 0.05 - i * 0.03, s * (kind === 'tips' ? 0.55 : 0.42), fw * 0.95);
-        finger(-s * 0.3, py - s * 0.05, -0.55, s * 0.35, fw); break;
+      case 'relax':
+      case 'tips': {
+        const ext = kind === 'tips' ? 1.08 : 0.88;
+        const shapes: Array<() => void> = [
+          wristPath,
+          palmPath(s * 0.27, s * 0.28, py),
+          capPath(-s * 0.20, py + s * 0.0, -0.40, s * 0.30, fw * 1.0),
+          capPath(-s * 0.15, py + s * 0.12, -0.06, s * 0.36 * ext, fw * 0.92),
+          capPath(-s * 0.03, py + s * 0.14, -0.01, s * 0.41 * ext, fw * 0.92),
+          capPath(s * 0.09, py + s * 0.13, 0.04, s * 0.38 * ext, fw * 0.90),
+          capPath(s * 0.19, py + s * 0.10, 0.10, s * 0.30 * ext, fw * 0.86),
+        ];
+        drawUnified(shapes);
+        for (let i = 0; i < 3; i++) {
+          const mx = -s * 0.09 + i * s * 0.11;
+          line(g, [[mx, py + s * 0.19], [mx + (i - 1) * s * 0.015, py + s * 0.40 * ext]]);
+          ink(g, lw * 0.64);
+        }
+        g.beginPath();
+        g.arc(-s * 0.12, py + s * 0.06, s * 0.12, -0.2, 0.95);
+        ink(g, lw * 0.58);
+        break;
       }
-      case 'fist': case 'point': case 'thumb': case 'gun': {
-        cuff();
-        if (kind === 'point' || kind === 'gun') finger(s * 0.08, py + s * 0.12, 0, s * 0.7, fw);
-        if (kind === 'thumb' || kind === 'gun') finger(-s * 0.22, py - s * 0.02, kind === 'gun' ? -1.9 : -2.6, s * 0.42, fw * 1.05);
-        ell(g, 0, py + s * 0.08, s * 0.32, s * 0.3); fillInk(g, sk, lw);
-        for (let i = 0; i < 3; i++) { g.beginPath(); g.arc(-s * 0.12 + i * s * 0.12, py + s * 0.3, s * 0.07, 0.2, Math.PI - 0.2); ink(g, lw * 0.7); }
-        if (kind === 'fist' || kind === 'point') { g.beginPath(); g.moveTo(-s * 0.3, py); g.quadraticCurveTo(-s * 0.05, py + s * 0.12, s * 0.12, py + s * 0.02); ink(g, lw * 0.8); }
+      case 'point':
+      case 'gun': {
+        const shapes: Array<() => void> = [
+          wristPath,
+          palmPath(s * 0.27, s * 0.25, py + s * 0.02),
+          // Cleanly extended index finger on the inward-center side
+          capPath(-s * 0.08, py + s * 0.10, -0.02, s * 0.56, fw * 0.96),
+          // Natural thumb (up-angled for gun, gently tucked for point)
+          capPath(-s * 0.21, py - s * 0.02, kind === 'gun' ? -1.15 : -0.48, s * 0.33, fw * 1.0),
+        ];
+        drawUnified(shapes);
+        // Curled remaining fingers neatly tucked on the outer half of the fist
+        for (let i = 0; i < 3; i++) {
+          g.beginPath();
+          g.arc(s * 0.04 + i * s * 0.085, py + s * 0.17, s * 0.065, 0.1, Math.PI - 0.1);
+          ink(g, lw * 0.68);
+        }
+        if (kind === 'point') {
+          g.beginPath();
+          g.moveTo(-s * 0.22, py + s * 0.06);
+          g.quadraticCurveTo(-s * 0.04, py + s * 0.15, s * 0.10, py + s * 0.08);
+          ink(g, lw * 0.72);
+        }
+        break;
+      }
+      case 'fist':
+      case 'thumb': {
+        const shapes: Array<() => void> = [
+          wristPath,
+          palmPath(s * 0.29, s * 0.26, py + s * 0.03),
+          ...(kind === 'thumb'
+            ? [capPath(-s * 0.18, py - s * 0.04, -1.85, s * 0.38, fw * 1.05)]
+            : []),
+        ];
+        drawUnified(shapes);
+        // Curled finger knuckle lines along bottom of fist
+        for (let i = 0; i < 3; i++) {
+          g.beginPath();
+          g.arc(-s * 0.11 + i * s * 0.11, py + s * 0.19, s * 0.065, 0.15, Math.PI - 0.15);
+          ink(g, lw * 0.68);
+        }
+        if (kind === 'fist') {
+          // Thumb folded neatly across the curled knuckles
+          g.beginPath();
+          g.moveTo(-s * 0.24, py - s * 0.01);
+          g.quadraticCurveTo(-s * 0.04, py + s * 0.14, s * 0.14, py + s * 0.06);
+          ink(g, lw * 0.8);
+        }
+        break;
       }
     }
   });
@@ -472,3 +647,49 @@ export function shoeTex(B: SB, side: boolean): HTex {
     }
   });
 }
+
+// ---------- retail shopping bag (anchor = top of handle inside hand) ----------
+export function shoppingBagTex(B: SB, color = '#d94f5c'): HTex {
+  const col = color.startsWith('#') ? color : '#d94f5c';
+  const bw = 0.20, bh = 0.24, hh = 0.075, W = bw + 0.06, H = bh + hh + 0.05;
+  return mk(`shopbag|${col}|${B.inkThin.toFixed(4)}`, W, H, W / 2, 0.025, PPM.foot, (g) => {
+    const lw = B.inkThin * 1.45;
+    // Back loop handle (behind front handle)
+    g.beginPath();
+    g.moveTo(-bw * 0.22, hh + 0.008);
+    g.bezierCurveTo(-bw * 0.20, 0.006, bw * 0.20, 0.006, bw * 0.22, hh + 0.008);
+    ink(g, lw * 0.95, shade(col, 0.55));
+    // Front arched rope handle
+    g.beginPath();
+    g.moveTo(-bw * 0.24, hh + 0.012);
+    g.bezierCurveTo(-bw * 0.22, -0.004, bw * 0.22, -0.004, bw * 0.24, hh + 0.012);
+    ink(g, lw * 1.15);
+    // Slightly tapered retail paper bag body
+    const topY = hh, botY = hh + bh;
+    g.beginPath();
+    g.moveTo(-bw * 0.45, topY);
+    g.lineTo(bw * 0.45, topY);
+    g.lineTo(bw * 0.50, botY);
+    g.lineTo(-bw * 0.50, botY);
+    g.closePath();
+    fillInk(g, col, lw);
+    // Side gusset shadow strip for 3D crispness
+    g.beginPath();
+    g.moveTo(bw * 0.26, topY + 0.004);
+    g.lineTo(bw * 0.45, topY + 0.004);
+    g.lineTo(bw * 0.50, botY - 0.004);
+    g.lineTo(bw * 0.30, botY - 0.004);
+    g.closePath();
+    g.fillStyle = shade(col, 0.78);
+    g.fill();
+    line(g, [[bw * 0.26, topY], [bw * 0.30, botY]]);
+    ink(g, lw * 0.7);
+    // Decorative cream retail label stripe + subtle top fold crease
+    g.beginPath();
+    g.rect(-bw * 0.36, topY + bh * 0.36, bw * 0.56, bh * 0.22);
+    fillInk(g, '#faf4e6', lw * 0.65);
+    line(g, [[-bw * 0.44, topY + 0.024], [bw * 0.44, topY + 0.024]]);
+    ink(g, lw * 0.55);
+  });
+}
+

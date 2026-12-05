@@ -108,6 +108,7 @@ export function solveRawCameraAtTime(
   shotName: string,
   shotStartSec = 0,
   shotOverride?: ShotCameraOverride,
+  shotEndSec?: number,
 ): SolvedCamera {
   const take =
     takes.find((t) => t.name === shotName) ??
@@ -152,16 +153,16 @@ export function solveRawCameraAtTime(
     };
   }
 
-  const style = shotOverride?.transition ?? 'arc';
+  const style = shotOverride?.transition ?? (k0.move === 'dolly' ? 'dolly' : 'arc');
   const eAim = style === 'whip' ? easeWhip(rawT) : easeOutCubic(rawT);
   const ePos =
     style === 'whip'
       ? easeWhip(rawT)
       : style === 'dolly'
-        ? easeRef(rawT)
+        ? 0.35 * rawT + 0.65 * easeRef(rawT)
         : style === 'pan'
           ? easeOutCubic(rawT)
-          : easeRef(rawT);
+          : 0.25 * rawT + 0.75 * easeRef(rawT);
 
   const target0 = resolveSubjectCenter(k0.subject, people);
   const target1 = resolveSubjectCenter(k1?.subject ?? k0.subject, people);
@@ -185,15 +186,29 @@ export function solveRawCameraAtTime(
     target.x += Math.sin(localSec * 0.4) * 0.25;
   }
 
+  // Continuous smooth dolly span across the ENTIRE key / shot duration (never freezes at 3.2s)
+  const keySpan =
+    k1 && k1.time > k0.time
+      ? Math.max(1.2, k1.time - k0.time)
+      : shotEndSec !== undefined && shotEndSec > k0.time
+        ? Math.max(1.5, shotEndSec - k0.time)
+        : 6.0;
+  const spanT = clamp01((rt - k0.time) / keySpan);
+  const dollyCurve = 0.45 * spanT + 0.55 * easeRef(spanT);
+
   if (k0.push && k0.push > 1) {
-    const pushDuration =
-      k1 && k1.time > k0.time ? Math.max(1.5, k1.time - k0.time) : 3.2;
-    const pushProgress = easeRef(clamp01((rt - k0.time) / pushDuration));
-    dist = logLerp(dist, dist / k0.push, pushProgress);
+    dist = logLerp(dist, dist / k0.push, dollyCurve);
+  } else if (!shotOverride && k0.move !== 'static') {
+    // Gentle baseline dolly push so camera never feels dead/frozen
+    dist = logLerp(dist, dist / 1.06, dollyCurve);
+  }
+
+  if (typeof k0.arc === 'number' && Math.abs(k0.arc) > 0.01) {
+    az += k0.arc * dollyCurve;
   }
 
   const settle = settleCurve(localSec);
-  const settleOffset = (1 - settle) * 0.05;
+  const settleOffset = (1 - settle) * 0.04;
 
   const azRad = THREE.MathUtils.degToRad(az);
   const elRad = THREE.MathUtils.degToRad(el);
@@ -247,6 +262,7 @@ export function solveSmoothedStageCamera(params: {
 
   const safeFps = Math.max(1, fps);
   const shotStartSec = shotStartFrame / safeFps;
+  const shotEndSec = Math.max(shotStartFrame + 1, shotEndFrame) / safeFps;
   const maxF = Math.max(shotStartFrame, shotEndFrame);
 
   const accPos = new THREE.Vector3();
@@ -266,6 +282,7 @@ export function solveSmoothedStageCamera(params: {
       shotName,
       shotStartSec,
       shotOverride,
+      shotEndSec,
     );
     if (k === 0) centerSample = sample;
     accPos.addScaledVector(sample.position, w);

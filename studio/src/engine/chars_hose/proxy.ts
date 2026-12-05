@@ -3,8 +3,8 @@
 import type {Look} from '../chars/charparts';
 import {HOSE_CAST, type HoseWho, type HoseLook} from './cast';
 
-const HAIR: Record<HoseLook['hair']['style'], Look['hairStyle']> = {tuft: 'part', bun: 'bun', slick: 'slick', bald: 'part', pony: 'wave', bob: 'bob', curly: 'kid', flat: 'part'};
-const OUTFIT: Record<HoseLook['outfit']['kind'], Look['outfit']> = {vest: 'vest', top: 'dress', suit: 'suit', dress: 'dress', sweater: 'sweater', tee: 'kid'};
+const HAIR: Record<HoseLook['hair']['style'], Look['hairStyle']> = {tuft: 'part', bun: 'bun', slick: 'slick', bald: 'part', pony: 'wave', bob: 'bob', curly: 'kid', flat: 'part', cap: 'part'};
+const OUTFIT: Record<HoseLook['outfit']['kind'], Look['outfit']> = {vest: 'vest', top: 'dress', suit: 'suit', dress: 'dress', sweater: 'sweater', tee: 'kid', uniform: 'suit', robe: 'suit'};
 /** stick figures are ~1.34 m to the skull top at scale 1 */
 const STICK_H = 1.34;
 

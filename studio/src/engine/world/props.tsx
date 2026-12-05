@@ -136,11 +136,33 @@ const B: Record<PropKind, B> = {
     for (let i = 0; i < 2; i++) out.push({g: block(w, 0.1, 0.03, [0, 0.58 + i * 0.16, -0.24], 0.01), s: WOOD});
     for (const sx of [-1, 1]) { out.push({g: block(0.05, 0.43, 0.42, [sx * (w / 2 - 0.12), 0, 0], 0.01), s: {k: 'metal', color: '#33303a', n: 1}}); out.push({g: block(0.05, 0.4, 0.04, [sx * (w / 2 - 0.12), 0.45, -0.24], 0.01), s: {k: 'metal', color: '#33303a', n: 1}}); }
     return out; },
-  plant: (o, r) => { const out: Part[] = [{g: at(lathe([[0.001, 0], [0.13, 0], [0.17, 0.26], [0.19, 0.3], [0.001, 0.3]], 16)), s: {k: 'paint', color: o.pot ?? '#c0643a'}}];
-    const h = o.h ?? 0.8, n = o.leaves ?? 9;
-    for (let i = 0; i < n; i++) { const a = i / n * 6.283 + r(), l = h * (0.45 + r() * 0.5), tilt = 0.35 + r() * 0.5;
-      out.push({g: at(ball(1, 10), [Math.sin(a) * l * 0.35, 0.3 + l * 0.6, Math.cos(a) * l * 0.35], [tilt * Math.cos(a), a, -tilt * Math.sin(a)], [0.07, l * 0.32, 0.035]), s: {k: 'paint', color: shade(o.color ?? '#4f9a46', 0.85 + r() * 0.3)}}); }
-    return out; },
+  plant: (o, r) => {
+    const out: Part[] = [
+      {g: at(lathe([[0.001, 0], [0.14, 0], [0.18, 0.28], [0.20, 0.33], [0.175, 0.33], [0.165, 0.28], [0.001, 0.28]], 16)), s: {k: 'paint', color: o.pot ?? '#c0643a'}},
+      // Soil bed anchored inside the planter rim
+      {g: at(cyl(0.165, 0.155, 0.05, 14), [0, 0.285, 0]), s: {k: 'paint', color: '#3b281c'}},
+    ];
+    const h = o.h ?? 0.85, n = o.leaves ?? 9;
+    // Central woody trunk + branched stems rooted in the soil (y = 0.26)
+    const trunkH = h * 0.42;
+    out.push({g: at(cyl(0.022, 0.036, trunkH, 10), [0, 0.26 + trunkH * 0.5, 0]), s: {k: 'planks', color: '#5c3c24', n: 2, tile: 0.4}});
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + (r() - 0.5) * 0.22;
+      const tier = i % 3;
+      const stemBaseY = 0.27 + trunkH * (0.38 + tier * 0.26);
+      const reach = 0.14 + tier * 0.06 + r() * 0.05;
+      const tipY = stemBaseY + h * (0.20 + tier * 0.10);
+      const tx = Math.cos(a) * reach, tz = Math.sin(a) * reach;
+      // Physical stem connecting trunk to leaf base
+      out.push({g: tube([0, stemBaseY, 0], [tx, tipY, tz], 0.011), s: {k: 'paint', color: '#3a6632'}});
+      // Leaf frond directly attached at stem tip (zero air gap)
+      out.push({
+        g: at(ball(1, 10), [tx * 1.18, tipY + 0.04, tz * 1.18], [0.42 * Math.sin(a), a, -0.42 * Math.cos(a)], [0.085, 0.16 + r() * 0.05, 0.04]),
+        s: {k: 'paint', color: shade(o.color ?? '#428e46', 0.84 + r() * 0.28)},
+      });
+    }
+    return out;
+  },
   sign: (o) => { const w = o.w ?? 1.6, h = o.h ?? 0.5, out: Part[] = [{g: at(rbox(w, h, 0.06, 0.02), [0, h / 2, 0]), s: o.frame ?? '#4a2e22'}, {g: at(plane(w - 0.04, h - 0.04), [0, h / 2, 0.031]), s: {sign: {w: 1024, h: Math.round(1024 * h / w), ...o.art}}, noShadow: true}];
     if (o.hang) for (const sx of [-1, 1]) out.push({g: tube([sx * w * 0.35, h, 0], [sx * w * 0.35, h + o.hang, 0], 0.008), s: '#2a2430'});
     if (o.post) out.push({g: tube([0, -o.post, 0], [0, 0, 0], 0.04), s: '#3a3640'});

@@ -23,7 +23,7 @@ export type PersonP = {
   handL?: string; handR?: string;
   lf?: number;                                         // frames since `act` started (pop-in gestures)
   talk?: boolean; view?: View | 'auto'; dir?: 1 | -1; look?: number; turn?: number; pace?: number; seed?: number;
-  basket?: boolean; sweat?: boolean; pointUp?: boolean; whistle?: boolean; whistleBlow?: boolean;
+  basket?: boolean; bag?: string | boolean; sweat?: boolean; pointUp?: boolean; whistle?: boolean; whistleBlow?: boolean;
   gloves?: boolean; lantern?: boolean; watch?: boolean;
   hatOff?: {x: number; y: number; rot: number}; hatTilt?: number; climbY?: number;
   /** rising face color flush (0..1) + optional color (default crimson red) + cartoon anger steam puffs */

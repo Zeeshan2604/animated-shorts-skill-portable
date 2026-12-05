@@ -6,7 +6,7 @@ export type HosePersonP = {
   who: string; p: V3; act?: string; expr?: string;
   from?: {act: string; expr?: string}; k?: number; lf?: number;
   talk?: boolean; view?: HView | 'auto'; dir?: 1 | -1; look?: number; turn?: number; pace?: number; seed?: number;
-  basket?: boolean; sweat?: boolean; pointUp?: boolean; whistle?: boolean; whistleBlow?: boolean; lantern?: boolean; watch?: boolean;
+  basket?: boolean; bag?: string | boolean; sweat?: boolean; pointUp?: boolean; whistle?: boolean; whistleBlow?: boolean; lantern?: boolean; watch?: boolean;
   flush?: number; flushCol?: string; steam?: boolean; sit?: boolean; bg?: boolean; inCar?: boolean; climbY?: number;
   hold?: {p: V3; ry: number; sc?: number; id?: number; k?: number};
   gaze?: V3 | 'cam';

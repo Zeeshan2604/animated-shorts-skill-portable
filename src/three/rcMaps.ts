@@ -6,14 +6,19 @@ export type RcMapKind =
   | 'wood'
   | 'brick'
   | 'tile'
+  | 'terrazzo'
   | 'concrete'
   | 'asphalt'
   | 'metal'
+  | 'brushedSteel'
   | 'paintMetal'
+  | 'powderCoat'
   | 'wall'
   | 'plastic'
   | 'fabric'
   | 'ceramic'
+  | 'terracotta'
+  | 'soil'
   | 'paper'
   | 'foliage'
   | 'grass';
@@ -24,18 +29,23 @@ export type RcMatKind =
   | 'wood'
   | 'brick'
   | 'tile'
+  | 'terrazzo'
   | 'concrete'
   | 'asphalt'
   | 'grass'
   | 'metal'
   | 'steel'
+  | 'brushedSteel'
   | 'chrome'
   | 'brass'
   | 'paintMetal'
+  | 'powderCoat'
   | 'glass'
   | 'plastic'
   | 'fabric'
   | 'ceramic'
+  | 'terracotta'
+  | 'soil'
   | 'paper'
   | 'foliage'
   | 'emissive';
@@ -49,6 +59,7 @@ export interface RcMapSet {
   aoMap: THREE.DataTexture;
   bumpMap: THREE.DataTexture;
   normalScale: THREE.Vector2;
+  bumpScale: number;
   aoMapIntensity: number;
 }
 
@@ -114,7 +125,7 @@ export function rcMaps(kind: RcMapKind, repeat = 1, maxAniso = 8): RcMapSet {
   const hit = mapCache.get(key);
   if (hit) return hit;
 
-  const N = 128;
+  const N = 256;
   const H = new Float32Array(N * N);
   const R = new Float32Array(N * N);
   const A = new Float32Array(N * N);
@@ -122,6 +133,7 @@ export function rcMaps(kind: RcMapKind, repeat = 1, maxAniso = 8): RcMapSet {
   const aniso = Math.min(8, Math.max(1, maxAniso));
 
   let bump = 0.65;
+  let bumpScale = 0.012;
   for (let y = 0; y < N; y++) {
     for (let x = 0; x < N; x++) {
       const u = x / N;
@@ -142,9 +154,10 @@ export function rcMaps(kind: RcMapKind, repeat = 1, maxAniso = 8): RcMapSet {
         h = (0.35 * rings + 0.25 * fine + 0.4 * w) * groove;
         const pvar = 0.88 + 0.2 * hash2(plank, 0, 9);
         c = (0.82 + 0.18 * rings + 0.06 * fine) * pvar * (0.64 + 0.36 * groove);
-        r = 0.48 + 0.22 * (1 - rings) + (1 - groove) * 0.3;
+        r = 0.40 + 0.22 * (1 - rings) + (1 - groove) * 0.34;
         ao = 0.52 + 0.48 * groove;
-        bump = 0.72;
+        bump = 0.88;
+        bumpScale = 0.018;
       } else if (kind === 'brick') {
         const rows = 8;
         const cols = 4;
@@ -160,99 +173,170 @@ export function rcMaps(kind: RcMapKind, repeat = 1, maxAniso = 8): RcMapSet {
         const n = fbm(u * 12, v * 12, 12, 3, 11);
         const pore = vnoise(u * 48, v * 48, 48, 13);
         const bvar = 0.8 + 0.34 * hash2(col, row, 17);
-        h = mortar ? 0.6 + 0.32 * n + 0.08 * pore : 0.1 + 0.12 * n;
+        h = mortar ? 0.62 + 0.30 * n + 0.08 * pore : 0.08 + 0.12 * n;
         c = mortar ? bvar * (0.86 + 0.16 * n) : 0.64 + 0.08 * n;
-        r = mortar ? 0.72 + 0.2 * (1 - n) : 0.95;
+        r = mortar ? 0.76 + 0.18 * (1 - n) : 0.96;
         ao = mortar
           ? 0.88 + 0.12 * Math.min(1, Math.min(mx / 0.11, my / 0.2))
-          : 0.48;
-        bump = 1.25;
+          : 0.44;
+        bump = 1.35;
+        bumpScale = 0.028;
+      } else if (kind === 'terrazzo') {
+        // High-polish shopping mall terrazzo / marble floor tiles:
+        // Glossy veined stone faces (r = 0.14..0.24) + recessed matte grout lines (r = 0.90)
+        const g4 = 4;
+        const fx = (u * g4) % 1;
+        const fy = (v * g4) % 1;
+        const mx = Math.min(fx, 1 - fx);
+        const my = Math.min(fy, 1 - fy);
+        const bevel = Math.min(1, Math.min(mx, my) / 0.055);
+        const grout = mx < 0.028 || my < 0.028 ? 0 : 1;
+        const vein = Math.sin((u * 6 + v * 4 + fbm(u * 6, v * 6, 6, 3, 27) * 2.2) * Math.PI) * 0.5 + 0.5;
+        const chip = vnoise(u * 42, v * 42, 42, 33);
+        const chipHighlight = chip > 0.74 ? 1 : chip < 0.18 ? -1 : 0;
+        const tvar = 0.93 + 0.10 * hash2(Math.floor(u * g4), Math.floor(v * g4), 29);
+        h = grout ? 0.78 + 0.12 * bevel + 0.05 * vein + chipHighlight * 0.03 : 0.12;
+        c = grout
+          ? tvar * (0.91 + 0.07 * vein + chipHighlight * 0.045)
+          : 0.62;
+        // Distinct specular contrast: mirror-like polished stone vs totally matte grout
+        r = grout ? 0.15 + 0.08 * (1 - vein) + (chipHighlight > 0 ? -0.04 : 0.04) : 0.92;
+        ao = grout ? 0.90 + 0.10 * bevel : 0.48;
+        bump = 1.05;
+        bumpScale = 0.012;
       } else if (kind === 'tile') {
         const g4 = 4;
         const fx = (u * g4) % 1;
         const fy = (v * g4) % 1;
         const mx = Math.min(fx, 1 - fx);
         const my = Math.min(fy, 1 - fy);
-        const grout = mx < 0.045 || my < 0.045 ? 0 : 1;
+        const grout = mx < 0.042 || my < 0.042 ? 0 : 1;
         const speck = fbm(u * 16, v * 16, 16, 2, 19);
         const tvar = 0.92 + 0.12 * hash2(Math.floor(u * g4), Math.floor(v * g4), 23);
-        h = grout ? 0.82 + 0.08 * speck : 0.18;
-        c = grout ? tvar * (0.94 + 0.06 * speck) : 0.62;
-        r = grout ? 0.28 + 0.1 * speck : 0.92;
-        ao = grout ? 0.92 + 0.08 * Math.min(1, Math.min(mx, my) / 0.1) : 0.52;
-        bump = 0.95;
+        h = grout ? 0.84 + 0.08 * speck : 0.15;
+        c = grout ? tvar * (0.94 + 0.06 * speck) : 0.60;
+        r = grout ? 0.22 + 0.10 * speck : 0.92;
+        ao = grout ? 0.92 + 0.08 * Math.min(1, Math.min(mx, my) / 0.1) : 0.50;
+        bump = 1.05;
+        bumpScale = 0.014;
       } else if (kind === 'concrete') {
-        // Clean Rick's Clips architectural concrete: subtle smooth tonal variation & faint expansion seams
-        const agg1 = fbm(u * 4, v * 4, 4, 2, 21);
+        const agg1 = fbm(u * 6, v * 6, 6, 3, 21);
         const patch = fbm(u * 2, v * 2, 2, 2, 31);
+        const pore = vnoise(u * 48, v * 48, 48, 37);
         const jx = Math.min((u * 2) % 1, 1 - ((u * 2) % 1));
         const jy = Math.min((v * 2) % 1, 1 - ((v * 2) % 1));
-        const joint = jx < 0.012 || jy < 0.012 ? 0.65 : 1;
-        const baseGrime = 0.93 + 0.07 * Math.min(1, v * 2.0);
-
-        h = (0.72 * agg1 + 0.28 * patch) * joint;
-        c = (0.90 + 0.08 * agg1 + 0.05 * (patch - 0.5)) * baseGrime * (0.86 + 0.14 * joint);
-        r = 0.78 + 0.08 * (1 - agg1) + (1 - joint) * 0.05;
-        ao = (0.92 + 0.08 * agg1) * (0.82 + 0.18 * joint);
-        bump = 0.16;
+        const joint = jx < 0.014 || jy < 0.014 ? 0.55 : 1;
+        const baseGrime = 0.92 + 0.08 * Math.min(1, v * 2.0);
+        h = (0.58 * agg1 + 0.24 * patch + 0.18 * pore) * joint;
+        c = (0.89 + 0.08 * agg1 + 0.05 * (patch - 0.5)) * baseGrime * (0.85 + 0.15 * joint);
+        r = 0.82 + 0.10 * (1 - agg1) + (1 - joint) * 0.06;
+        ao = (0.90 + 0.10 * agg1) * (0.80 + 0.20 * joint);
+        bump = 0.55;
+        bumpScale = 0.016;
       } else if (kind === 'asphalt') {
-        // Smooth wet-ready asphalt aggregate with very gentle macro ripple (no gritty chatter)
-        const grain = fbm(u * 10, v * 10, 10, 2, 41);
+        const grain = fbm(u * 12, v * 12, 12, 3, 41);
         const wear = fbm(u * 4, v * 4, 4, 2, 45);
         const tireTrack = Math.exp(-Math.pow((u - 0.3) * 7, 2)) + Math.exp(-Math.pow((u - 0.7) * 7, 2));
-
-        h = 0.42 * grain + 0.58 * wear;
+        h = 0.45 * grain + 0.55 * wear;
         c = (0.86 + 0.10 * wear + 0.04 * (grain - 0.5)) * (1 - 0.04 * tireTrack);
-        r = 0.68 + 0.12 * grain - 0.14 * tireTrack;
+        r = 0.74 + 0.12 * grain - 0.16 * tireTrack;
         ao = 0.90 + 0.10 * grain;
-        bump = 0.12;
+        bump = 0.45;
+        bumpScale = 0.014;
+      } else if (kind === 'brushedSteel') {
+        // Directional horizontal fine-grain brushed stainless steel (ATM fascia, keypad deck, bins, railings)
+        const streak1 = vnoise(u * 3, v * 96, 96, 52);
+        const streak2 = vnoise(u * 6, v * 48, 48, 54);
+        const sheenBand = Math.sin(v * Math.PI * 4) * 0.5 + 0.5;
+        const seam = Math.min(u, 1 - u, v, 1 - v) < 0.016 ? 0.50 : 1;
+        h = (0.52 * streak1 + 0.34 * streak2 + 0.14 * sheenBand) * seam;
+        c = (0.91 + 0.08 * streak1 + 0.04 * sheenBand) * (0.86 + 0.14 * seam);
+        r = 0.16 + 0.14 * streak1 + 0.06 * (1 - sheenBand);
+        ao = (0.92 + 0.08 * streak2) * (0.76 + 0.24 * seam);
+        bump = 0.42;
+        bumpScale = 0.008;
       } else if (kind === 'metal') {
-        // Directional brushed streaks + subtle panel bevel
         const brush =
-          vnoise(u * 4, v * 48, 48, 51) * 0.65 +
-          vnoise(u * 8, v * 24, 24, 53) * 0.35;
+          vnoise(u * 4, v * 56, 56, 51) * 0.65 +
+          vnoise(u * 8, v * 28, 28, 53) * 0.35;
         const pat = fbm(u * 5, v * 5, 5, 2, 57);
         const seam = Math.min(u, 1 - u, v, 1 - v) < 0.02 ? 0.55 : 1;
-        h = (0.45 * brush + 0.55 * pat) * seam;
+        h = (0.48 * brush + 0.52 * pat) * seam;
         c = (0.90 + 0.10 * pat) * (0.88 + 0.12 * seam);
-        r = 0.18 + 0.12 * pat + 0.06 * brush;
+        r = 0.20 + 0.14 * pat + 0.07 * brush;
         ao = (0.90 + 0.10 * pat) * (0.78 + 0.22 * seam);
-        bump = 0.24;
+        bump = 0.38;
+        bumpScale = 0.009;
+      } else if (kind === 'powderCoat') {
+        // Textured commercial powder-coated ATM steel housing (micro orange-peel stipple + glossy clearcoat)
+        const stipple = vnoise(u * 48, v * 48, 48, 61);
+        const orangePeel = fbm(u * 18, v * 18, 18, 2, 62);
+        const edgeWear = Math.min(u, 1 - u, v, 1 - v) < 0.025 ? 0.85 : 1;
+        h = 0.55 * stipple + 0.45 * orangePeel;
+        c = (0.94 + 0.06 * (orangePeel - 0.5)) * (0.92 + 0.08 * edgeWear);
+        r = 0.26 + 0.14 * stipple;
+        ao = 0.93 + 0.07 * orangePeel;
+        bump = 0.34;
+        bumpScale = 0.010;
       } else if (kind === 'paintMetal') {
-        // Clean glossy painted metal (signs, vending machine, cars, AC units)
-        const peel = fbm(u * 16, v * 16, 16, 2, 59);
+        const peel = fbm(u * 18, v * 18, 18, 2, 59);
         const wear = fbm(u * 6, v * 6, 6, 2, 60);
-        h = 0.5 * peel + 0.5 * wear;
+        h = 0.52 * peel + 0.48 * wear;
         c = 0.95 + 0.05 * (wear - 0.5);
-        r = 0.24 + 0.08 * peel + 0.06 * (1 - wear);
+        r = 0.24 + 0.10 * peel + 0.06 * (1 - wear);
         ao = 0.94 + 0.06 * wear;
-        bump = 0.14;
+        bump = 0.26;
+        bumpScale = 0.008;
       } else if (kind === 'plastic') {
-        const stipple = vnoise(u * 24, v * 24, 24, 63);
+        const stipple = vnoise(u * 32, v * 32, 32, 63);
         const mold = fbm(u * 5, v * 5, 5, 2, 64);
-        h = 0.5 * stipple + 0.5 * mold;
+        h = 0.52 * stipple + 0.48 * mold;
         c = 0.96 + 0.04 * (mold - 0.5);
-        r = 0.26 + 0.08 * stipple;
+        r = 0.28 + 0.12 * stipple;
         ao = 0.94 + 0.06 * mold;
-        bump = 0.12;
+        bump = 0.22;
+        bumpScale = 0.007;
       } else if (kind === 'fabric') {
-        // Woven warp/weft crosshatch
-        const warp = Math.sin(u * 48 * Math.PI * 2) * 0.5 + 0.5;
-        const weft = Math.sin(v * 48 * Math.PI * 2) * 0.5 + 0.5;
+        // Woven ribbed entrance carpet / awning fabric — totally matte, high tactile normal
+        const warp = Math.sin(u * 56 * Math.PI * 2) * 0.5 + 0.5;
+        const weft = Math.sin(v * 56 * Math.PI * 2) * 0.5 + 0.5;
         const weave = 0.5 * (warp + weft);
         const fold = fbm(u * 4, v * 4, 4, 3, 66);
-        h = 0.55 * weave + 0.45 * fold;
-        c = 0.86 + 0.1 * weave + 0.08 * (fold - 0.5);
-        r = 0.88 + 0.1 * (1 - weave);
-        ao = 0.78 + 0.22 * weave;
-        bump = 0.45;
+        h = 0.60 * weave + 0.40 * fold;
+        c = 0.85 + 0.12 * weave + 0.07 * (fold - 0.5);
+        r = 0.90 + 0.09 * (1 - weave);
+        ao = 0.74 + 0.26 * weave;
+        bump = 0.78;
+        bumpScale = 0.022;
+      } else if (kind === 'terracotta') {
+        // Fluted porous terracotta / stone mall planter — warm matte mineral surface
+        const flutes = Math.sin(u * 24 * Math.PI * 2) * 0.5 + 0.5;
+        const pores = vnoise(u * 48, v * 48, 48, 73);
+        const clay = fbm(u * 6, v * 6, 6, 3, 74);
+        h = 0.42 * flutes + 0.34 * clay + 0.24 * pores;
+        c = 0.86 + 0.10 * flutes + 0.06 * (clay - 0.5);
+        r = 0.82 + 0.12 * pores;
+        ao = 0.78 + 0.22 * flutes;
+        bump = 0.92;
+        bumpScale = 0.018;
+      } else if (kind === 'soil') {
+        // Coarse dark organic potting soil & bark chips — completely matte, deep bump
+        const clods = fbm(u * 14, v * 14, 14, 4, 81);
+        const grit = vnoise(u * 64, v * 64, 64, 82);
+        h = 0.62 * clods + 0.38 * grit;
+        c = 0.74 + 0.24 * clods + 0.08 * (grit - 0.5);
+        r = 0.94 + 0.05 * grit;
+        ao = 0.58 + 0.42 * clods;
+        bump = 1.25;
+        bumpScale = 0.026;
       } else if (kind === 'ceramic') {
         const glaze = fbm(u * 8, v * 8, 8, 2, 68);
         h = 0.85 + 0.15 * glaze;
         c = 0.97 + 0.03 * (glaze - 0.5);
-        r = 0.14 + 0.06 * (1 - glaze);
+        r = 0.12 + 0.08 * (1 - glaze);
         ao = 0.96 + 0.04 * glaze;
-        bump = 0.10;
+        bump = 0.16;
+        bumpScale = 0.005;
       } else if (kind === 'paper') {
         const fiber = fbm(u * 20, v * 20, 20, 2, 69);
         const grain = vnoise(u * 48, v * 48, 48, 70);
@@ -260,28 +344,34 @@ export function rcMaps(kind: RcMapKind, repeat = 1, maxAniso = 8): RcMapSet {
         c = 0.93 + 0.07 * (fiber - 0.5);
         r = 0.88 + 0.08 * grain;
         ao = 0.90 + 0.10 * fiber;
-        bump = 0.22;
+        bump = 0.28;
+        bumpScale = 0.009;
       } else if (kind === 'foliage' || kind === 'grass') {
-        const g1 = fbm(u * 12, v * 12, 12, 4, 61);
+        // Botanical veined leaf normal + subtle waxy cuticle reflection on leaves
+        const midrib = Math.exp(-Math.pow((u - 0.5) * 14, 2));
+        const veins = Math.sin((Math.abs(u - 0.5) * 18 - v * 14) * Math.PI * 2) * 0.5 + 0.5;
+        const g1 = fbm(u * 12, v * 12, 12, 3, 61);
         const g2 = vnoise(u * 48, v * 48, 48, 65);
-        h = 0.5 * g1 + 0.5 * g2;
-        c = 0.78 + 0.26 * g1 + 0.08 * (g2 - 0.5);
-        r = kind === 'foliage' ? 0.62 + 0.2 * g2 : 0.84 + 0.12 * g2;
-        ao = 0.72 + 0.28 * g1;
-        bump = 0.65;
+        h = kind === 'foliage' ? 0.32 * midrib + 0.28 * veins + 0.26 * g1 + 0.14 * g2 : 0.5 * g1 + 0.5 * g2;
+        c = 0.80 + 0.20 * g1 + (kind === 'foliage' ? 0.06 * midrib : 0);
+        r = kind === 'foliage' ? 0.42 + 0.20 * g2 : 0.86 + 0.10 * g2;
+        ao = 0.74 + 0.26 * g1;
+        bump = 0.82;
+        bumpScale = 0.015;
       } else {
-        // Smooth Rick's Clips illustrated plaster / painted wall
-        const n1 = fbm(u * 4, v * 4, 4, 2, 71);
-        const n2 = fbm(u * 12, v * 12, 12, 2, 77);
-        h = 0.65 * n1 + 0.35 * n2;
+        // Fine trowel architectural plaster / drywall — matte soft diffuse response
+        const n1 = fbm(u * 4, v * 4, 4, 3, 71);
+        const n2 = fbm(u * 16, v * 16, 16, 2, 77);
+        h = 0.62 * n1 + 0.38 * n2;
         c = 0.95 + 0.05 * (n1 - 0.5);
-        r = 0.72 + 0.12 * (1 - n2);
+        r = 0.84 + 0.12 * (1 - n2);
         ao = 0.92 + 0.08 * n1;
-        bump = 0.16;
+        bump = 0.32;
+        bumpScale = 0.009;
       }
 
       H[i] = h;
-      R[i] = Math.max(0.06, Math.min(0.98, r));
+      R[i] = Math.max(0.06, Math.min(0.99, r));
       A[i] = Math.max(0.42, Math.min(1, ao));
       C[i] = Math.max(0.5, Math.min(1, c));
     }
@@ -353,86 +443,116 @@ export function rcMaps(kind: RcMapKind, repeat = 1, maxAniso = 8): RcMapSet {
     aoMap: markCached(new THREE.DataTexture(aoBuf, N, N), repeat, aniso, false),
     bumpMap: markCached(new THREE.DataTexture(bumpBuf, N, N), repeat, aniso, false),
     normalScale: new THREE.Vector2(bump, bump),
-    aoMapIntensity: 0.62,
+    bumpScale,
+    aoMapIntensity: 0.68,
   };
   mapCache.set(key, res);
   return res;
 }
 
-/** Calibrated physical material table per semantic surface class. */
+/**
+ * Calibrated physical material table per semantic surface class.
+ * Note: Three.js multiplies `roughness * roughnessMap.g`, so mapped materials keep `roughness: 1.0`
+ * (or near 1.0) so each surface's per-pixel roughnessMap drives distinct real-world light response!
+ */
 export const RC_MAT: Record<RcMatKind, THREE.MeshPhysicalMaterialParameters> = {
-  wall: { roughness: 0.84, metalness: 0.0, envMapIntensity: 0.32 },
+  wall: { roughness: 1.0, metalness: 0.0, envMapIntensity: 0.22 },
   paint: {
-    roughness: 0.56,
+    roughness: 0.78,
     metalness: 0.0,
-    clearcoat: 0.15,
-    clearcoatRoughness: 0.48,
-    envMapIntensity: 0.52,
+    clearcoat: 0.12,
+    clearcoatRoughness: 0.52,
+    envMapIntensity: 0.44,
   },
   wood: {
-    roughness: 0.56,
+    roughness: 0.95,
     metalness: 0.0,
-    clearcoat: 0.25,
-    clearcoatRoughness: 0.38,
-    envMapIntensity: 0.62,
+    clearcoat: 0.34,
+    clearcoatRoughness: 0.32,
+    envMapIntensity: 0.72,
   },
-  brick: { roughness: 0.90, metalness: 0.0, envMapIntensity: 0.24 },
+  brick: { roughness: 1.0, metalness: 0.0, envMapIntensity: 0.18 },
   tile: {
-    roughness: 0.34,
+    roughness: 0.95,
     metalness: 0.0,
-    clearcoat: 0.55,
-    clearcoatRoughness: 0.22,
-    envMapIntensity: 0.85,
-  },
-  concrete: { roughness: 0.92, metalness: 0.0, envMapIntensity: 0.26 },
-  asphalt: { roughness: 0.94, metalness: 0.0, envMapIntensity: 0.38 },
-  grass: { roughness: 0.92, metalness: 0.0, envMapIntensity: 0.20 },
-  foliage: { roughness: 0.68, metalness: 0.0, sheen: 0.25, envMapIntensity: 0.35 },
-  metal: { roughness: 0.28, metalness: 0.94, envMapIntensity: 1.45 },
-  steel: { roughness: 0.24, metalness: 0.96, envMapIntensity: 1.50 },
-  chrome: { roughness: 0.14, metalness: 1.0, clearcoat: 0.2, envMapIntensity: 1.70 },
-  brass: {
-    roughness: 0.24,
-    metalness: 0.96,
-    clearcoat: 0.18,
-    envMapIntensity: 1.55,
-  },
-  paintMetal: {
-    roughness: 0.35,
-    metalness: 0.08,
-    clearcoat: 0.65,
+    clearcoat: 0.64,
     clearcoatRoughness: 0.18,
     envMapIntensity: 1.05,
   },
+  terrazzo: {
+    roughness: 0.96,
+    metalness: 0.02,
+    clearcoat: 0.82,
+    clearcoatRoughness: 0.12,
+    envMapIntensity: 1.38,
+  },
+  concrete: { roughness: 1.0, metalness: 0.0, envMapIntensity: 0.22 },
+  asphalt: { roughness: 1.0, metalness: 0.0, envMapIntensity: 0.36 },
+  grass: { roughness: 1.0, metalness: 0.0, envMapIntensity: 0.16 },
+  foliage: { roughness: 0.95, metalness: 0.0, sheen: 0.36, sheenRoughness: 0.55, envMapIntensity: 0.52 },
+  metal: { roughness: 0.95, metalness: 0.92, envMapIntensity: 1.50 },
+  steel: { roughness: 0.90, metalness: 0.95, anisotropy: 0.55, envMapIntensity: 1.58 },
+  brushedSteel: {
+    roughness: 0.94,
+    metalness: 0.95,
+    anisotropy: 0.78,
+    anisotropyRotation: 0,
+    clearcoat: 0.18,
+    clearcoatRoughness: 0.24,
+    envMapIntensity: 1.68,
+  },
+  chrome: { roughness: 0.55, metalness: 1.0, clearcoat: 0.3, envMapIntensity: 1.80 },
+  brass: {
+    roughness: 0.85,
+    metalness: 0.96,
+    clearcoat: 0.24,
+    envMapIntensity: 1.62,
+  },
+  paintMetal: {
+    roughness: 0.92,
+    metalness: 0.14,
+    clearcoat: 0.70,
+    clearcoatRoughness: 0.16,
+    envMapIntensity: 1.15,
+  },
+  powderCoat: {
+    roughness: 0.94,
+    metalness: 0.28,
+    clearcoat: 0.66,
+    clearcoatRoughness: 0.22,
+    envMapIntensity: 1.18,
+  },
   glass: {
     roughness: 0.05,
-    metalness: 0.0,
+    metalness: 0.04,
     transparent: true,
     opacity: 0.28,
-    ior: 1.5,
+    ior: 1.52,
     clearcoat: 1.0,
     clearcoatRoughness: 0.04,
-    envMapIntensity: 1.35,
+    envMapIntensity: 1.55,
     depthWrite: false,
   },
   plastic: {
-    roughness: 0.34,
+    roughness: 0.92,
     metalness: 0.0,
-    clearcoat: 0.45,
+    clearcoat: 0.48,
     clearcoatRoughness: 0.24,
-    envMapIntensity: 0.80,
+    envMapIntensity: 0.84,
   },
-  fabric: { roughness: 0.92, metalness: 0.0, sheen: 0.38, envMapIntensity: 0.22 },
+  fabric: { roughness: 1.0, metalness: 0.0, sheen: 0.42, sheenRoughness: 0.82, envMapIntensity: 0.14 },
   ceramic: {
-    roughness: 0.18,
+    roughness: 0.92,
     metalness: 0.0,
-    clearcoat: 0.85,
-    clearcoatRoughness: 0.12,
-    envMapIntensity: 1.05,
+    clearcoat: 0.88,
+    clearcoatRoughness: 0.10,
+    envMapIntensity: 1.15,
   },
-  paper: { roughness: 0.94, metalness: 0.0, envMapIntensity: 0.18 },
+  terracotta: { roughness: 1.0, metalness: 0.0, envMapIntensity: 0.20 },
+  soil: { roughness: 1.0, metalness: 0.0, envMapIntensity: 0.08 },
+  paper: { roughness: 1.0, metalness: 0.0, envMapIntensity: 0.14 },
   emissive: {
-    roughness: 0.25,
+    roughness: 0.24,
     metalness: 0.0,
     emissive: new THREE.Color('#ffbe68'),
     emissiveIntensity: 0.9,
@@ -446,18 +566,23 @@ const MAT_TO_MAP: Partial<Record<RcMatKind, RcMapKind>> = {
   wood: 'wood',
   brick: 'brick',
   tile: 'tile',
+  terrazzo: 'terrazzo',
   concrete: 'concrete',
   asphalt: 'asphalt',
   grass: 'grass',
   foliage: 'foliage',
   metal: 'metal',
-  steel: 'metal',
+  steel: 'brushedSteel',
+  brushedSteel: 'brushedSteel',
   chrome: 'metal',
   brass: 'metal',
   paintMetal: 'paintMetal',
+  powderCoat: 'powderCoat',
   plastic: 'plastic',
   fabric: 'fabric',
   ceramic: 'ceramic',
+  terracotta: 'terracotta',
+  soil: 'soil',
   paper: 'paper',
 };
 
@@ -483,7 +608,7 @@ export function rcMat(
           aoMap: maps.aoMap,
           aoMapIntensity: maps.aoMapIntensity,
           bumpMap: maps.bumpMap,
-          bumpScale: 0.006,
+          bumpScale: maps.bumpScale,
           ...(opts.map ? {} : { map: maps.map }),
         }
       : {}),
@@ -565,8 +690,8 @@ export function createSkyEnv(
   renderer: THREE.WebGLRenderer,
   mode: SkyEnvMode,
 ): THREE.Texture {
-  const w = 256;
-  const h = 128;
+  const w = 512;
+  const h = 256;
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
@@ -574,17 +699,17 @@ export function createSkyEnv(
 
   const grad = g.createLinearGradient(0, 0, 0, h);
   if (mode === 'night') {
-    // Exact extracted Rick's Clips twilight cobalt-indigo sky (#0c2050 -> #1b3c79) + neon horizon bounce
     grad.addColorStop(0.0, '#0c2050');
     grad.addColorStop(0.42, '#1b3c79');
     grad.addColorStop(0.54, '#5a2b78');
     grad.addColorStop(1.0, '#101a37');
   } else if (mode === 'interior') {
-    // Exact extracted Rick's Clips Pachinko/Counter interior (#f3e3c8 ceiling -> #ccad88 wall -> #4c1112 carpet)
-    grad.addColorStop(0.0, '#fff4df');
-    grad.addColorStop(0.40, '#e8cfa6');
-    grad.addColorStop(0.56, '#7a2c24');
-    grad.addColorStop(1.0, '#4c1112');
+    // Clean neutral-warm architectural interior reflection dome (no yellow tint on floor/metal)
+    grad.addColorStop(0.0, '#f7f5f0');
+    grad.addColorStop(0.26, '#e6e0d6');
+    grad.addColorStop(0.48, '#c2b39d');
+    grad.addColorStop(0.55, '#6e6054');
+    grad.addColorStop(1.0, '#3a322d');
   } else if (mode === 'golden') {
     grad.addColorStop(0.0, '#5a82c4');
     grad.addColorStop(0.45, '#f2a468');
@@ -601,37 +726,41 @@ export function createSkyEnv(
 
   if (mode === 'night') {
     const lobes = [
-      { x: w * 0.28, y: h * 0.42, r: 34, col: 'rgba(221, 49, 131, 0.88)' },
-      { x: w * 0.44, y: h * 0.44, r: 30, col: 'rgba(252, 226, 124, 0.82)' },
-      { x: w * 0.58, y: h * 0.46, r: 32, col: 'rgba(222, 173, 163, 0.84)' },
-      { x: w * 0.76, y: h * 0.44, r: 28, col: 'rgba(201, 48, 29, 0.75)' },
+      { x: w * 0.28, y: h * 0.42, r: 68, col: 'rgba(221, 49, 131, 0.88)' },
+      { x: w * 0.44, y: h * 0.44, r: 60, col: 'rgba(252, 226, 124, 0.82)' },
+      { x: w * 0.58, y: h * 0.46, r: 64, col: 'rgba(222, 173, 163, 0.84)' },
+      { x: w * 0.76, y: h * 0.44, r: 56, col: 'rgba(201, 48, 29, 0.75)' },
     ];
     for (const l of lobes) {
-      const rg = g.createRadialGradient(l.x, l.y, 1, l.x, l.y, l.r);
+      const rg = g.createRadialGradient(l.x, l.y, 2, l.x, l.y, l.r);
       rg.addColorStop(0, l.col);
       rg.addColorStop(1, 'rgba(0,0,0,0)');
       g.fillStyle = rg;
       g.fillRect(l.x - l.r, l.y - l.r, l.r * 2, l.r * 2);
     }
   } else if (mode === 'interior') {
-    // Overhead fluorescent ceiling strip highlights for crisp red stool & glass reflections!
-    for (const sx of [w * 0.25, w * 0.5, w * 0.75]) {
-      const rg = g.createRadialGradient(sx, h * 0.16, 2, sx, h * 0.16, 36);
-      rg.addColorStop(0, 'rgba(255, 252, 240, 1.0)');
-      rg.addColorStop(0.45, 'rgba(255, 236, 198, 0.55)');
-      rg.addColorStop(1, 'rgba(255, 236, 198, 0)');
+    // Crisp neutral skylight bands + gentle architectural softboxes for clean PBR specular response
+    g.fillStyle = 'rgba(248, 246, 242, 0.88)';
+    g.fillRect(w * 0.14, h * 0.08, w * 0.22, h * 0.11);
+    g.fillRect(w * 0.42, h * 0.08, w * 0.22, h * 0.11);
+    g.fillRect(w * 0.70, h * 0.08, w * 0.20, h * 0.11);
+    for (const sx of [w * 0.18, w * 0.45, w * 0.72, w * 0.88]) {
+      const rg = g.createRadialGradient(sx, h * 0.34, 4, sx, h * 0.34, 52);
+      rg.addColorStop(0, 'rgba(242, 236, 226, 0.75)');
+      rg.addColorStop(0.5, 'rgba(222, 210, 192, 0.34)');
+      rg.addColorStop(1, 'rgba(222, 210, 192, 0)');
       g.fillStyle = rg;
-      g.fillRect(sx - 36, h * 0.16 - 36, 72, 72);
+      g.fillRect(sx - 52, h * 0.34 - 52, 104, 104);
     }
   } else {
     const sx = mode === 'golden' ? w * 0.72 : w * 0.65;
     const sy = mode === 'golden' ? h * 0.42 : h * 0.25;
-    const rg = g.createRadialGradient(sx, sy, 2, sx, sy, 34);
+    const rg = g.createRadialGradient(sx, sy, 4, sx, sy, 68);
     rg.addColorStop(0, 'rgba(255, 250, 234, 0.95)');
     rg.addColorStop(0.4, 'rgba(255, 232, 188, 0.45)');
     rg.addColorStop(1, 'rgba(255, 232, 188, 0)');
     g.fillStyle = rg;
-    g.fillRect(sx - 34, sy - 34, 68, 68);
+    g.fillRect(sx - 68, sy - 68, 136, 136);
   }
 
   const equirect = new THREE.CanvasTexture(c);

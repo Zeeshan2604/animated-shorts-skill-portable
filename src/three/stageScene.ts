@@ -174,6 +174,115 @@ export function getLightingColors(
   shotName = '',
 ) {
   const isFull = tier === 'full';
+  const isMallAtm = kits.includes('mall_atm');
+  if (isMallAtm) {
+    const isNyShot =
+      shotName === 'six_states' ||
+      shotName === 'tiny_mistake' ||
+      shotName === 'ny_camera' ||
+      shotName === 'closing_twist';
+    const isCourtShot = shotName === 'judge_bill';
+
+    if (isNyShot) {
+      return {
+        bg: '#101a3a',
+        fog: '#142148',
+        sun: '#b8d0ff',
+        sunI: isFull ? 0.92 : 0.82,
+        sky: '#3458b4',
+        ground: '#1a1a38',
+        hemiI: isFull ? 0.92 : 0.98,
+        rim: '#ff52a4',
+        rimI: isFull ? 0.90 : 0.60,
+        sunPos: [20, 12, 10] as [number, number, number],
+        exposure: isFull ? 1.10 : 1.04,
+        charTint: '#f2f7ff',
+        nightK: 0.28,
+        faceTod: 'workshop' as const,
+        practicals: [
+          { color: '#4ccdff', intensity: 4.8, distance: 12, position: [22, 2.8, -1.8] },
+          { color: '#ff4ca0', intensity: 3.6, distance: 10, position: [24.6, 2.2, -0.6] },
+          { color: '#dcf2ff', intensity: 4.0, distance: 10, position: [22, 2.1, 0.3] },
+        ] as PracticalLightSpec[],
+      };
+    }
+
+    if (isCourtShot) {
+      return {
+        bg: '#503626',
+        fog: '#503626',
+        sun: '#ffebd0',
+        sunI: isFull ? 1.80 : 1.55,
+        sky: '#ffeed6',
+        ground: '#5d3722',
+        hemiI: isFull ? 1.18 : 1.22,
+        rim: '#ffd8a4',
+        rimI: isFull ? 0.55 : 0.42,
+        sunPos: [-18, 10, 8] as [number, number, number],
+        exposure: isFull ? 1.08 : 1.04,
+        charTint: '#fff7ec',
+        nightK: 0,
+        faceTod: 'indoor' as const,
+        practicals: [
+          { color: '#ffe0aa', intensity: 4.8, distance: 14, position: [-22, 2.8, -1.3] },
+          { color: '#fff0d8', intensity: 3.8, distance: 12, position: [-22, 2.3, 0.6] },
+        ] as PracticalLightSpec[],
+      };
+    }
+
+    const isWorkshopShot = shotName === 'garage_reprogram';
+    const isWestMallShot = shotName === 'manager_entrance';
+
+    if (isWorkshopShot) {
+      // Grounded cozy Tech Workshop (Zone D at x = 44) matching image-sheet-02 Panel 4 (luma ~0.52, clean stone & warm tan walls)
+      return {
+        bg: '#b8a48c',
+        fog: '#baa68e',
+        sun: '#faf6ef',
+        sunI: isFull ? 1.48 : 1.28,
+        sky: '#e8e2d8',
+        ground: '#6e5744',
+        hemiI: isFull ? 0.92 : 0.96,
+        rim: '#ece6dc',
+        rimI: isFull ? 0.36 : 0.28,
+        sunPos: [40, 12, 8] as [number, number, number],
+        exposure: isFull ? 0.92 : 0.90,
+        charTint: '#fffdfa',
+        nightK: 0,
+        faceTod: 'indoor' as const,
+        practicals: [
+          { color: '#f5f0e8', intensity: 1.8, distance: 12, position: [42.0, 3.1, -1.2] },
+          { color: '#f5f0e8', intensity: 1.8, distance: 12, position: [45.8, 3.1, -1.2] },
+          { color: '#f2ece2', intensity: 1.5, distance: 10, position: [44.0, 2.4, 0.8] },
+        ] as PracticalLightSpec[],
+      };
+    }
+
+    // Grounded neutral-warm Shopping Mall concourse matching image-sheet-02 Panels 1, 2, 3 & 5 (luma ~0.63, zero yellow cast)
+    const mallCenterX = isWestMallShot ? -5.0 : 0.0;
+    return {
+      bg: '#d6ccb8',
+      fog: '#d8ceb9',
+      sun: '#faf7f0',
+      sunI: isFull ? 1.56 : 1.35,
+      sky: '#efeae2',
+      ground: '#846c56',
+      hemiI: isFull ? 0.98 : 1.02,
+      rim: '#f0ebe2',
+      rimI: isFull ? 0.38 : 0.30,
+      sunPos: [mallCenterX - 4, 12, 8] as [number, number, number],
+      exposure: isFull ? 0.96 : 0.93,
+      charTint: '#fffdfa',
+      nightK: 0,
+      faceTod: 'indoor' as const,
+      practicals: [
+        { color: '#f8f4ec', intensity: 2.2, distance: 13, position: [mallCenterX - 2.0, 3.2, -1.0] },
+        { color: '#f8f4ec', intensity: 2.2, distance: 13, position: [mallCenterX + 2.0, 3.2, -1.0] },
+        { color: '#f4efe6', intensity: 1.9, distance: 11, position: [mallCenterX, 2.6, 0.6] },
+      ] as PracticalLightSpec[],
+    };
+  }
+
   const isTokyo = kits.includes('tokyo_alley') || kits.includes('pachinko_hall');
   const isInteriorShot =
     shotName.includes('parlor') || shotName.includes('prize') || shotName.includes('counter');

@@ -84,18 +84,18 @@ function legSide(ph: number, amp: number, knee = 1): Leg {
   const th = amp * Math.sin(ph), sw = pos(Math.cos(ph));
   return [th, -(0.06 + knee * sw * sw), -0.45 * pos(-Math.sin(ph)) * pos(Math.cos(ph) + 0.2), 0];
 }
-const legFront = (ph: number, lift = 0.32): Leg => [0.035, 0, 0, lift * Math.pow(pos(Math.cos(ph)), 2)];
+const legFront = (ph: number, lift = 0.14): Leg => [0.025, 0, 0, lift * Math.pow(pos(Math.cos(ph)), 2)];
 
 function idle(c: Ctx): HosePose {
   const p = base(), t = c.t, s = c.s;
-  const br = Math.sin((TAU * t) / MOTION.breath + s), ws = Math.sin((TAU * t) / 6.4 + s * 2.3);
-  p.tsy = 1 + 0.016 * br; p.sh = 0.004 * br; p.hy = 0.003 * br;
-  p.x = 0.008 * ws; p.tilt = -0.02 * ws; p.hd = 0.03 * Math.sin((TAU * t) / 4.7 + s * 1.7) + 0.02 * ws;
-  const lg = Math.sin((TAU * t) / MOTION.breath + s - 0.7);       // arms follow the breath with a lag (overlap)
-  p.aL = [0.1 + 0.02 * lg, 0.12 + 0.03 * lg, 0.05]; p.aR = [0.1 + 0.02 * lg, 0.12 + 0.03 * lg, 0.05];
-  p.lL = [0.03, 0, 0, 0.03 * pos(ws)]; p.lR = [0.03, 0, 0, 0.03 * pos(-ws)];
-  if (c.view === 'side') { p.lL = [0.06, -0.08, 0, 0]; p.lR = [-0.05 + 0.02 * ws, -0.05, 0, 0]; p.aL = [-0.1, 0.2, 0]; p.aR = [0.06 + 0.02 * lg, 0.22, 0]; }
-  const g = Math.floor((c.f + s * 40) / 70); p.look = (hash(g + s) - 0.5) * 0.8 * (hash(g * 3 + s) > 0.5 ? 1 : 0);
+  const br = Math.sin((TAU * t) / MOTION.breath + s), ws = Math.sin((TAU * t) / 6.8 + s * 2.3);
+  p.tsy = 1 + 0.01 * br; p.sh = 0.0025 * br; p.hy = 0.002 * br;
+  p.x = 0.005 * ws; p.tilt = -0.012 * ws; p.hd = 0.02 * Math.sin((TAU * t) / 5.2 + s * 1.7) + 0.012 * ws;
+  const lg = Math.sin((TAU * t) / MOTION.breath + s - 0.7);       // arms follow the breath with a subtle lag
+  p.aL = [0.08 + 0.014 * lg, 0.08 + 0.018 * lg, 0.0]; p.aR = [0.08 + 0.014 * lg, 0.08 + 0.018 * lg, 0.0];
+  p.lL = [0.03, 0, 0, 0.015 * pos(ws)]; p.lR = [0.03, 0, 0, 0.015 * pos(-ws)];
+  if (c.view === 'side') { p.lL = [0.05, -0.06, 0, 0]; p.lR = [-0.04 + 0.015 * ws, -0.04, 0, 0]; p.aL = [-0.08, 0.14, 0]; p.aR = [0.05 + 0.015 * lg, 0.16, 0]; }
+  const g = Math.floor((c.f + s * 40) / 85); p.look = (hash(g + s) - 0.5) * 0.55 * (hash(g * 3 + s) > 0.5 ? 1 : 0);
   p.blink = blinkAt(c.f, s);
   return p;
 }
@@ -103,21 +103,22 @@ function walk(c: Ctx, amp = 1, pace = c.pace): HosePose {
   const p = idle(c), ph = TAU * pace * c.t + c.s * 2;
   p.look = 0;
   if (c.view === 'side') {
-    p.lR = legSide(ph, MOTION.walkSwing * amp); p.lL = legSide(ph + Math.PI, MOTION.walkSwing * amp);
-    p.aR = [-0.6 * amp * Math.sin(ph - 0.3), 0.25 + 0.5 * pos(-Math.sin(ph - 0.7)), 0.1];
-    p.aL = [0.6 * amp * Math.sin(ph - 0.3), 0.25 + 0.5 * pos(Math.sin(ph - 0.7)), 0.1];
-    p.lean = 0.06 * amp; p.hd = -0.04 * Math.sin(2 * ph - 0.9);
-    p.y = MOTION.walkBob * amp * (1 + Math.cos(2 * ph));
+    p.lR = legSide(ph, MOTION.walkSwing * 0.88 * amp, 0.82); p.lL = legSide(ph + Math.PI, MOTION.walkSwing * 0.88 * amp, 0.82);
+    p.aR = [-0.36 * amp * Math.sin(ph - 0.25), 0.16 + 0.24 * pos(-Math.sin(ph - 0.55)), 0.02];
+    p.aL = [0.36 * amp * Math.sin(ph - 0.25), 0.16 + 0.24 * pos(Math.sin(ph - 0.55)), 0.02];
+    p.lean = 0.04 * amp; p.hd = -0.02 * Math.sin(2 * ph - 0.8);
+    p.y = MOTION.walkBob * 0.58 * amp * (1 + Math.cos(2 * ph));
   } else {
-    p.lR = legFront(ph, 0.32 * amp); p.lL = legFront(ph + Math.PI, 0.32 * amp);
-    p.x = 0.016 * Math.sin(ph); p.tilt = -0.04 * Math.sin(ph);
-    p.aR = [0.14 + 0.09 * Math.sin(ph - 0.3), 0.25 + 0.22 * Math.sin(ph + 0.2), 0.05]; p.aL = [0.14 - 0.09 * Math.sin(ph - 0.3), 0.25 - 0.22 * Math.sin(ph + 0.2), 0.05];
-    p.hd = 0.05 * Math.sin(ph - 0.6);
-    p.y = MOTION.walkBobFront * amp * (1 + Math.cos(2 * ph));
+    p.lR = legFront(ph, 0.13 * amp); p.lL = legFront(ph + Math.PI, 0.13 * amp);
+    p.x = 0.008 * Math.sin(ph); p.tilt = -0.018 * Math.sin(ph);
+    p.aR = [0.10 + 0.05 * Math.sin(ph - 0.25), 0.14 + 0.10 * Math.sin(ph + 0.15), 0.0];
+    p.aL = [0.10 - 0.05 * Math.sin(ph - 0.25), 0.14 - 0.10 * Math.sin(ph + 0.15), 0.0];
+    p.hd = 0.024 * Math.sin(ph - 0.5);
+    p.y = MOTION.walkBobFront * 0.55 * amp * (1 + Math.cos(2 * ph));
   }
-  p.sq = 1 + 0.02 * amp * Math.cos(2 * ph - 0.4);   // rubber: stretch on the way up, squash on contact
-  p.hy = -0.005 * Math.cos(2 * ph - 0.8);           // head lags the body bob (follow-through)
-  p.tsy = 1 + 0.02 * Math.cos(2 * ph + 0.4);
+  p.sq = 1 + 0.008 * amp * Math.cos(2 * ph - 0.4);
+  p.hy = -0.0025 * Math.cos(2 * ph - 0.7);
+  p.tsy = 1 + 0.01 * Math.cos(2 * ph + 0.3);
   return p;
 }
 function run(c: Ctx): HosePose {
@@ -142,21 +143,32 @@ const ACTS: Record<HoseAct, (c: Ctx) => HosePose> = {
   sprint: run,
   run,
   talk: (c) => {
-    const p = idle(c), Bk = 16, q = c.f + c.s * 7, bi = Math.floor(q / Bk), bt = (q % Bk) / Bk;
-    const G: [number, number][] = [[0.4, 1.3], [0.7, 1.75], [0.3, 0.85], [0.55, 1.1], [0.85, 2.0], [0.45, 1.55]];
-    const g0 = G[Math.floor(hash(bi - 1 + c.s) * G.length)], g1 = G[Math.floor(hash(bi + c.s) * G.length)], e = backOut(bt * 2.4);
-    p.aR = [lerp(g0[0], g1[0], e), lerp(g0[1], g1[1], e), 0.3]; p.hR = 'open'; p.stR = 0.85;
-    const h2 = Math.sin(q * 0.11), S = spots(c.B);
-    if (h2 > 0.3) { p.aL = aimHand(armTo(c.B, S.hip[0], S.hip[1], 1, 0.72), Math.PI * 0.62); p.hL = 'relax'; p.stL = 0.72; }
-    else { p.aL = [0.25 + 0.15 * pos(Math.sin(q * 0.17)), 0.6 + 0.6 * pos(Math.sin(q * 0.17)), 0.2]; p.hL = 'open'; }
-    p.tilt += 0.02 * Math.sin(q * 0.09);
+    const p = idle(c), Bk = 28, q = c.f + c.s * 7, bi = Math.floor(q / Bk), bt = (q % Bk) / Bk;
+    const G: [number, number][] = [[0.26, 0.78], [0.44, 1.05], [0.20, 0.58], [0.36, 0.88], [0.52, 1.12], [0.30, 0.94]];
+    const g0 = G[Math.floor(hash(bi - 1 + c.s) * G.length)], g1 = G[Math.floor(hash(bi + c.s) * G.length)], e = sm(bt * 1.45);
+    p.aR = [lerp(g0[0], g1[0], e), lerp(g0[1], g1[1], e), 0.08]; p.hR = 'open'; p.stR = 0.90;
+    const h2 = Math.sin(q * 0.08), S = spots(c.B);
+    if (h2 > 0.35) { p.aL = aimHand(armTo(c.B, S.hip[0], S.hip[1], 1, 0.76), Math.PI * 0.48); p.hL = 'relax'; p.stL = 0.76; }
+    else { p.aL = [0.16 + 0.08 * pos(Math.sin(q * 0.11)), 0.36 + 0.28 * pos(Math.sin(q * 0.11)), 0.04]; p.hL = 'relax'; }
+    p.tilt += 0.012 * Math.sin(q * 0.07);
     return p;
   },
   push: (c) => {
-    const p = walk(c, 0.9);
-    if (c.view === 'side') { p.aR = [1.45, -0.15, 0.25]; p.aL = [1.4, -0.1, 0.25]; p.lean = 0.14; }
-    else { p.aR = armTo(c.B, 0.06, c.B.shoulderY - 0.05, 1, 0.8); p.aL = armTo(c.B, 0.06, c.B.shoulderY - 0.05, 1, 0.8); p.stL = p.stR = 0.8; }
-    p.hd *= 0.6; p.hR = p.hL = 'fist'; return p;
+    const p = walk(c, 0.85);
+    if (c.view === 'side') {
+      // Natural two-handed steady ATM push: both palms braced against the ATM cabinet, torso leaning smoothly into the roll
+      p.aR = [1.32, 0.14, -0.06];
+      p.aL = [1.20, 0.18, -0.06];
+      p.lean = 0.14;
+      p.hd = -0.05 + 0.015 * Math.sin(c.t * 2.2 + c.s);
+      p.look = 0.45 * Math.sin(c.t * 1.4 + c.s);
+    } else {
+      p.aR = armTo(c.B, 0.06, c.B.shoulderY - 0.04, 1, 0.84);
+      p.aL = armTo(c.B, 0.06, c.B.shoulderY - 0.04, 1, 0.84);
+      p.stL = p.stR = 0.84;
+    }
+    p.hR = p.hL = 'open';
+    return p;
   },
   heavyPush: (c) => {
     const p = idle(c), strain = Math.sin(c.t * 14 + c.s), heave = Math.sin(c.t * 4.2 + c.s);
@@ -190,29 +202,29 @@ const ACTS: Record<HoseAct, (c: Ctx) => HosePose> = {
     p.hL = p.hR = 'open'; return p;
   },
   point: (c) => {
-    const p = idle(c), e = backOut(c.lf / 9), jab = 0.07 * Math.pow(pos(Math.sin(c.f * 0.26 + c.s)), 6), S = spots(c.B);
-    p.aR = c.pointUp ? [2.75 * e + jab, 0.05, 0] : [1.52 * e + jab, 0.04 + 0.1 * (1 - e), 0]; p.hR = 'point';
-    p.aL = aimHand(armTo(c.B, S.hip[0], S.hip[1], 1, 0.72), Math.PI * 0.62); p.stL = 0.72;
-    p.turn = 0.25 * e; p.look = 0.8 * e; p.tilt -= 0.03 * e; p.brow = 0.008; return p;
+    const p = idle(c), e = sm(c.lf / 11), jab = 0.03 * Math.pow(pos(Math.sin(c.f * 0.18 + c.s)), 4), S = spots(c.B);
+    p.aR = c.pointUp ? [2.55 * e + jab, 0.06, 0] : [1.36 * e + jab, 0.08 + 0.08 * (1 - e), 0]; p.hR = 'point';
+    p.aL = aimHand(armTo(c.B, S.hip[0], S.hip[1], 1, 0.76), Math.PI * 0.45); p.stL = 0.76;
+    p.turn = 0.18 * e; p.look = 0.65 * e; p.tilt -= 0.018 * e; p.brow = 0.006; return p;
   },
   cross: (c) => {
-    const p = idle(c), e = sm(c.lf / 8), y = c.B.shoulderY - 0.07;
-    p.aR = la(p.aR, aimHand(armTo(c.B, -0.07, y, 1, 0.7), Math.PI * 1.45), e); p.aL = la(p.aL, aimHand(armTo(c.B, -0.05, y - 0.015, 1, 0.7), Math.PI * 1.45), e);
-    p.stL = p.stR = lerp(1, 0.7, e); p.hL = p.hR = 'relax';
-    p.hd = 0.07 + 0.02 * Math.sin(c.t * 2); p.tilt = 0.025;
-    p.lR = [0.06, 0, 0, 0.07 * Math.pow(pos(Math.sin(c.f * 0.55)), 2)];
+    const p = idle(c), e = sm(c.lf / 10), y = c.B.shoulderY - 0.07;
+    p.aR = la(p.aR, aimHand(armTo(c.B, -0.07, y, 1, 0.72), Math.PI * 1.38), e); p.aL = la(p.aL, aimHand(armTo(c.B, -0.05, y - 0.015, 1, 0.72), Math.PI * 1.38), e);
+    p.stL = p.stR = lerp(1, 0.72, e); p.hL = p.hR = 'relax';
+    p.hd = 0.05 + 0.015 * Math.sin(c.t * 1.6); p.tilt = 0.015;
+    p.lR = [0.04, 0, 0, 0.03 * Math.pow(pos(Math.sin(c.f * 0.35)), 2)];
     return p;
   },
   flex: (c) => {
-    const p = idle(c), e = backOut(c.lf / 8), pumpL = Math.pow(pos(Math.sin(c.f * 0.2)), 2), pumpR = Math.pow(pos(Math.sin(c.f * 0.2 + Math.PI)), 2);
-    p.aL = la(p.aL, [1.45 + 0.08 * pumpL, 1.95 - 0.25 * pumpL, 0] as Arm, e); p.aR = la(p.aR, [1.45 + 0.08 * pumpR, 1.95 - 0.25 * pumpR, 0] as Arm, e);
-    p.hL = p.hR = 'fist'; p.tilt = 0.04 * (pumpL - pumpR); p.tsy = 1.03 + 0.015 * (pumpL + pumpR); p.hd = -0.05 * (pumpL - pumpR);
-    p.lL = [0.12, 0, 0, 0]; p.lR = [0.12, 0, 0, 0]; p.y = 0.006 * (pumpL + pumpR); return p;
+    const p = idle(c), e = sm(c.lf / 10), pumpL = Math.pow(pos(Math.sin(c.f * 0.15)), 2), pumpR = Math.pow(pos(Math.sin(c.f * 0.15 + Math.PI)), 2);
+    p.aL = la(p.aL, [1.25 + 0.06 * pumpL, 1.65 - 0.18 * pumpL, 0] as Arm, e); p.aR = la(p.aR, [1.25 + 0.06 * pumpR, 1.65 - 0.18 * pumpR, 0] as Arm, e);
+    p.hL = p.hR = 'fist'; p.tilt = 0.025 * (pumpL - pumpR); p.tsy = 1.02 + 0.01 * (pumpL + pumpR); p.hd = -0.03 * (pumpL - pumpR);
+    p.lL = [0.09, 0, 0, 0]; p.lR = [0.09, 0, 0, 0]; p.y = 0.003 * (pumpL + pumpR); return p;
   },
   shrug: (c) => {
-    const p = idle(c), u = (c.lf % 40) / 40, k = sm(u / 0.2) * (1 - sm((u - 0.7) / 0.25));
-    p.sh = 0.016 * k; p.hy = -0.012 * k; p.hd = 0.1 * k; p.brow = 0.018 * k;
-    p.aL = [0.45 + 0.3 * k, 0.5 + 1.0 * k, 0.35]; p.aR = [0.45 + 0.3 * k, 0.5 + 1.0 * k, 0.35]; p.hL = p.hR = 'open'; p.stL = p.stR = 0.85; return p;
+    const p = idle(c), u = (c.lf % 52) / 52, k = sm(u / 0.25) * (1 - sm((u - 0.72) / 0.24));
+    p.sh = 0.011 * k; p.hy = -0.008 * k; p.hd = 0.065 * k; p.brow = 0.014 * k;
+    p.aL = [0.34 + 0.20 * k, 0.42 + 0.56 * k, 0.10]; p.aR = [0.34 + 0.20 * k, 0.42 + 0.56 * k, 0.10]; p.hL = p.hR = 'open'; p.stL = p.stR = 0.88; return p;
   },
   slump: (c) => {
     const p = idle(c), sigh = Math.pow(pos(Math.sin((TAU * c.t) / 2.8 + c.s)), 4);
@@ -249,43 +261,42 @@ const ACTS: Record<HoseAct, (c: Ctx) => HosePose> = {
     p.swing = 0.12 * Math.sin(ph - 0.8); p.y *= 0.4; return p;
   },
   wink: (c) => {
-    const p = idle(c), e = backOut(c.lf / 7), S = spots(c.B);
-    p.aR = la(p.aR, [0.85, 1.6, 0] as Arm, e); p.hR = e > 0.4 ? 'thumb' : 'fist';
-    p.aL = aimHand(armTo(c.B, S.hip[0], S.hip[1], 1, 0.72), Math.PI * 0.62); p.stL = 0.72;
-    p.hd = 0.11 * sm(c.lf / 6) + 0.02 * Math.sin(c.t * 2); p.turn = 0.12; p.look = 0.25; p.tilt = 0.03;
-    p.y = 0.025 * Math.sin(Math.PI * cl(c.lf / 7)) * (c.lf < 7 ? 1 : 0); return p;
+    const p = idle(c), e = sm(c.lf / 10), S = spots(c.B);
+    p.aR = la(p.aR, [0.65, 1.25, 0] as Arm, e); p.hR = e > 0.45 ? 'thumb' : 'relax';
+    p.aL = aimHand(armTo(c.B, S.hip[0], S.hip[1], 1, 0.76), Math.PI * 0.45); p.stL = 0.76;
+    p.hd = 0.07 * sm(c.lf / 8) + 0.015 * Math.sin(c.t * 1.6); p.turn = 0.09; p.look = 0.2; p.tilt = 0.02; return p;
   },
-  lookSide: (c) => { const p = idle(c), d = c.dir; p.turn = 0.4 * d; p.look = 0.9 * d; p.hd = -0.05 * d + 0.02 * Math.sin(c.t * 1.3); return p; },
+  lookSide: (c) => { const p = idle(c), d = c.dir; p.turn = 0.32 * d; p.look = 0.75 * d; p.hd = -0.04 * d + 0.015 * Math.sin(c.t * 1.2); return p; },
   think: (c) => {
-    const p = idle(c), e = sm(c.lf / 8), S = spots(c.B);
-    p.aR = la(p.aR, aimHand(armTo(c.B, S.chin[0], S.chin[1], 1, 0.82), Math.PI * 0.95), e); p.stR = lerp(1, 0.82, e); p.hR = 'relax';
-    p.aL = la(p.aL, aimHand(armTo(c.B, -0.04, c.B.shoulderY - 0.09, 1, 0.68), Math.PI * 1.5), e); p.stL = lerp(1, 0.68, e);
-    p.hd = 0.09 + 0.025 * Math.sin(c.f * 0.15); p.look = 0.7; p.lookY = 0.012; p.turn = 0.12; return p;
+    const p = idle(c), e = sm(c.lf / 10), S = spots(c.B);
+    p.aR = la(p.aR, aimHand(armTo(c.B, S.chin[0], S.chin[1], 1, 0.84), Math.PI * 0.92), e); p.stR = lerp(1, 0.84, e); p.hR = 'relax';
+    p.aL = la(p.aL, aimHand(armTo(c.B, -0.04, c.B.shoulderY - 0.09, 1, 0.72), Math.PI * 1.42), e); p.stL = lerp(1, 0.72, e);
+    p.hd = 0.06 + 0.015 * Math.sin(c.f * 0.10); p.look = 0.55; p.lookY = 0.008; p.turn = 0.09; return p;
   },
   present: (c) => {
-    const p = idle(c), e = backOut(c.lf / 9), w = Math.sin(c.f * 0.18 + c.s);
-    p.aL = la(p.aL, [1.1 + 0.08 * w, 0.55, 0.3] as Arm, e); p.aR = la(p.aR, [1.1 - 0.08 * w, 0.55, 0.3] as Arm, e); p.hL = p.hR = 'open';
-    p.tsy = 1.02; p.hd = 0.06 * w; p.y = 0.03 * Math.sin(Math.PI * cl(c.lf / 9)) * (c.lf < 9 ? 1 : 0); return p;
+    const p = idle(c), e = sm(c.lf / 11), w = Math.sin(c.f * 0.12 + c.s);
+    p.aL = la(p.aL, [0.72 + 0.05 * w, 0.45, 0.08] as Arm, e); p.aR = la(p.aR, [0.72 - 0.05 * w, 0.45, 0.08] as Arm, e); p.hL = p.hR = 'open';
+    p.tsy = 1.015; p.hd = 0.035 * w; return p;
   },
   proud: (c) => {
-    const p = idle(c), b = pos(Math.sin((TAU * c.t) / 1.3 + c.s)), S = spots(c.B), hip = aimHand(armTo(c.B, S.hip[0], S.hip[1], 1, 0.72), Math.PI * 0.62);
-    p.aL = hip; p.aR = hip; p.stL = p.stR = 0.72; p.tsy = 1.03 + 0.01 * b; p.y = 0.01 * b; p.hd = 0.06; p.lL = [0.09, 0, 0, 0]; p.lR = [0.09, 0, 0, 0]; return p;
+    const p = idle(c), b = pos(Math.sin((TAU * c.t) / 2.2 + c.s)), S = spots(c.B), hip = aimHand(armTo(c.B, S.hip[0], S.hip[1], 1, 0.76), Math.PI * 0.45);
+    p.aL = hip; p.aR = hip; p.stL = p.stR = 0.76; p.tsy = 1.02 + 0.006 * b; p.y = 0.004 * b; p.hd = 0.04; p.lL = [0.06, 0, 0, 0]; p.lR = [0.06, 0, 0, 0]; return p;
   },
   eureka: (c) => {
-    const p = idle(c), e = backOut(c.lf / 7), S = spots(c.B);
-    p.aR = la(p.aR, [2.95, 0.05, 0] as Arm, e); p.hR = 'point';
-    p.aL = aimHand(armTo(c.B, S.hip[0], S.hip[1], 1, 0.72), Math.PI * 0.62); p.stL = 0.72;
-    p.y = 0.07 * Math.sin(Math.PI * cl(c.lf / 9)) * (c.lf < 9 ? 1 : 0); p.sq = 1 + 0.07 * Math.sin(Math.PI * cl(c.lf / 9));
-    p.lookY = 0.015; p.look = 0.4; p.brow = 0.015; return p;
+    const p = idle(c), e = sm(c.lf / 9), S = spots(c.B);
+    p.aR = la(p.aR, [2.65, 0.08, 0] as Arm, e); p.hR = 'point';
+    p.aL = aimHand(armTo(c.B, S.hip[0], S.hip[1], 1, 0.76), Math.PI * 0.45); p.stL = 0.76;
+    p.y = 0.025 * Math.sin(Math.PI * cl(c.lf / 10)) * (c.lf < 10 ? 1 : 0); p.sq = 1 + 0.025 * Math.sin(Math.PI * cl(c.lf / 10));
+    p.lookY = 0.012; p.look = 0.35; p.brow = 0.012; return p;
   },
-  pull: (c) => { const p = walk(c); if (c.view !== 'side') { p.aR = [0.45, -0.1, 0]; p.hR = 'fist'; } else p.aL = [-0.7, 0.1, 0]; return p; },
+  pull: (c) => { const p = walk(c); if (c.view !== 'side') { p.aR = [0.38, -0.06, 0]; p.hR = 'fist'; } else p.aL = [-0.55, 0.08, 0]; return p; },
   hoist: (c) => {
     const p = idle(c), ph = TAU * 1.45 * c.t + c.s, pL = 0.5 + 0.5 * Math.sin(ph), pR = 0.5 + 0.5 * Math.sin(ph + Math.PI);
     p.lL = [0.1, 0, 0, 0]; p.lR = [0.1, 0, 0, 0]; p.y = 0;
     p.aL = [2.15 + 0.55 * pL, 0.35 + 0.45 * (1 - pL), 0]; p.aR = [2.15 + 0.55 * pR, 0.35 + 0.45 * (1 - pR), 0]; p.hL = p.hR = 'fist';
     p.tilt = 0.04 * (pL - pR); p.hd = -0.08 + 0.03 * Math.sin(ph); p.lookY = 0.035; p.tsy = 1 + 0.025 * Math.abs(Math.sin(ph)); return p;
   },
-  wave: (c) => { const p = idle(c), e = backOut(c.lf / 8); p.aR = la(p.aR, [2.3, 0.4 + 0.45 * Math.sin(c.f * 0.55), 0] as Arm, e); p.hR = 'open'; p.hd = 0.05; return p; },
+  wave: (c) => { const p = idle(c), e = sm(c.lf / 10); p.aR = la(p.aR, [1.95, 0.36 + 0.24 * Math.sin(c.f * 0.34), 0] as Arm, e); p.hR = 'open'; p.hd = 0.035; return p; },
   stomp: (c) => {
     const p = idle(c), cyc = ((c.lf / 30) / 0.3) % 1;
     const slam = cyc < 0.52 ? sm(cyc / 0.52) : 1 - Math.pow((cyc - 0.52) / 0.48, 2.3), hit = cyc > 0.84 ? Math.sin(((cyc - 0.84) / 0.16) * Math.PI) : 0;
@@ -326,101 +337,101 @@ const ACTS: Record<HoseAct, (c: Ctx) => HosePose> = {
   // ---------------- reaction-sheet emotions ----------------
   /** shock: hands slap onto the cheeks, the body recoils and trembles (sheet: one eye huge, open O mouth, shock lines) */
   shockFace: (c) => {
-    const p = idle(c), e = backOut(c.lf / 6), S = spots(c.B), trm = Math.sin(c.f * 2.1 + c.s);
-    const ch = aimHand(armTo(c.B, S.cheek[0], S.cheek[1], 1, 0.78), Math.PI * 1.08);
-    p.aL = la(p.aL, ch, e); p.aR = la(p.aR, ch, e); p.stL = p.stR = lerp(1, 0.78, e); p.hL = p.hR = 'open';
-    const rec = Math.sin(Math.PI * cl(c.lf / 10)) * (c.lf < 10 ? 1 : 0);
-    p.lean = -0.08 * e; p.y = 0.03 * rec; p.sq = 1 + 0.07 * rec; p.tsy = 1.03;
-    p.hd = 0.012 * trm; p.x += 0.004 * trm; p.shake = 1; p.brow = 0.02;
-    p.lL = [0.06, -0.02, 0, 0.05 * rec]; p.lR = [0.06, -0.02, 0, 0.05 * rec];
+    const p = idle(c), e = sm(c.lf / 9), S = spots(c.B), trm = Math.sin(c.f * 1.05 + c.s);
+    const ch = aimHand(armTo(c.B, S.cheek[0], S.cheek[1], 1, 0.80), Math.PI * 1.04);
+    p.aL = la(p.aL, ch, e); p.aR = la(p.aR, ch, e); p.stL = p.stR = lerp(1, 0.80, e); p.hL = p.hR = 'open';
+    const rec = Math.sin(Math.PI * cl(c.lf / 11)) * (c.lf < 11 ? 1 : 0);
+    p.lean = -0.05 * e; p.y = 0.012 * rec; p.sq = 1 + 0.028 * rec; p.tsy = 1.018;
+    p.hd = 0.008 * trm; p.x += 0.002 * trm; p.shake = 0.32; p.brow = 0.016;
+    p.lL = [0.04, -0.01, 0, 0.02 * rec]; p.lR = [0.04, -0.01, 0, 0.02 * rec];
     return p;
   },
-  /** cry: shoulders sob at ~2 Hz, one hand rubs the eye, the other hangs limp (sheet: squeezed eyes, tear streams, wobbly mouth) */
+  /** cry: shoulders sob gently, one hand rubs the eye, the other hangs limp */
   cry: (c) => {
-    const p = idle(c), e = sm(c.lf / 8), S = spots(c.B), sob = Math.pow(pos(Math.sin(c.t * TAU * 2 + c.s)), 2), rub = Math.sin(c.f * 0.6);
-    p.aR = la(p.aR, aimHand(armTo(c.B, S.eyes[0] + 0.012 * rub, S.eyes[1] + 0.008 * rub, 1, 0.8), Math.PI * 1.05), e); p.stR = lerp(1, 0.8, e); p.hR = 'fist';
-    p.aL = la(p.aL, aimHand(armTo(c.B, S.eyes[0] - 0.012 * rub, S.eyes[1], 1, 0.8), Math.PI * 1.05), e * (c.B.look.build === 'female' ? 1 : 0)); p.hL = c.B.look.build === 'female' ? 'fist' : 'relax';
-    if (c.B.look.build === 'female') p.stL = lerp(1, 0.8, e);
-    p.sh = 0.012 * sob - 0.01; p.hy = -0.012 + 0.006 * sob; p.tsy = 0.98 + 0.02 * sob; p.hd = 0.05 + 0.02 * Math.sin(c.t * 3.1); p.lookY = -0.02;
-    p.lL = [0.04, 0, 0, 0.04]; p.lR = [0.04, 0, 0, 0.04]; return p;
+    const p = idle(c), e = sm(c.lf / 10), S = spots(c.B), sob = Math.pow(pos(Math.sin(c.t * TAU * 1.35 + c.s)), 2), rub = Math.sin(c.f * 0.35);
+    p.aR = la(p.aR, aimHand(armTo(c.B, S.eyes[0] + 0.008 * rub, S.eyes[1] + 0.005 * rub, 1, 0.82), Math.PI * 1.02), e); p.stR = lerp(1, 0.82, e); p.hR = 'fist';
+    p.aL = la(p.aL, aimHand(armTo(c.B, S.eyes[0] - 0.008 * rub, S.eyes[1], 1, 0.82), Math.PI * 1.02), e * (c.B.look.build === 'female' ? 1 : 0)); p.hL = c.B.look.build === 'female' ? 'fist' : 'relax';
+    if (c.B.look.build === 'female') p.stL = lerp(1, 0.82, e);
+    p.sh = 0.008 * sob - 0.008; p.hy = -0.008 + 0.004 * sob; p.tsy = 0.99 + 0.012 * sob; p.hd = 0.04 + 0.012 * Math.sin(c.t * 2.1); p.lookY = -0.016;
+    p.lL = [0.03, 0, 0, 0.02]; p.lR = [0.03, 0, 0, 0.02]; return p;
   },
-  /** fists: raised shaking fists at chest height, elbows out, red face (sheet: angry, gritted teeth, V brows) */
+  /** fists: firm raised fists at chest height, stern demeanor (restrained natural tremor) */
   fists: (c) => {
-    const p = idle(c), e = backOut(c.lf / 7), sk = Math.sin(c.t * 38 + c.s), y = c.B.shoulderY + 0.02 + 0.006 * sk;
-    p.aL = la(p.aL, aimHand(armTo(c.B, c.B.shoulderX + 0.06, y, 1, 0.8), Math.PI * 0.95), e); p.aR = la(p.aR, aimHand(armTo(c.B, c.B.shoulderX + 0.06, y - 0.008 * sk, 1, 0.8), Math.PI * 0.95), e);
-    p.stL = p.stR = lerp(1, 0.8, e); p.hL = p.hR = 'fist';
-    p.lean = 0.06; p.tsy = 1.03 + 0.01 * Math.abs(sk); p.sh = 0.012; p.hd = 0.015 * sk; p.brow = -0.012; p.shake = 0.8;
-    p.lL = [0.1, -0.06, 0, 0]; p.lR = [0.1, -0.06, 0, 0]; return p;
+    const p = idle(c), e = sm(c.lf / 9), sk = Math.sin(c.t * 15 + c.s), y = c.B.shoulderY + 0.01 + 0.003 * sk;
+    p.aL = la(p.aL, aimHand(armTo(c.B, c.B.shoulderX + 0.05, y, 1, 0.82), Math.PI * 0.96), e); p.aR = la(p.aR, aimHand(armTo(c.B, c.B.shoulderX + 0.05, y - 0.004 * sk, 1, 0.82), Math.PI * 0.96), e);
+    p.stL = p.stR = lerp(1, 0.82, e); p.hL = p.hR = 'fist';
+    p.lean = 0.045; p.tsy = 1.02 + 0.006 * Math.abs(sk); p.sh = 0.008; p.hd = 0.008 * sk; p.brow = -0.012; p.shake = 0.22;
+    p.lL = [0.07, -0.04, 0, 0]; p.lR = [0.07, -0.04, 0, 0]; return p;
   },
-  /** scratch: one hand scratches the side of the head, head tilts, other hand on the hip (sheet: confused) */
+  /** scratch: one hand scratches the side of the head gently, head tilts, other hand on the hip */
   scratch: (c) => {
-    const p = idle(c), e = sm(c.lf / 8), S = spots(c.B), sc = Math.sin(c.f * 1.1);
-    p.aR = la(p.aR, aimHand(armTo(c.B, S.temple[0] + 0.01 * sc, S.temple[1] + 0.012 * sc, 1, 0.85), Math.PI * 1.15), e); p.stR = lerp(1, 0.85, e); p.hR = 'claw';
-    p.aL = aimHand(armTo(c.B, S.hip[0], S.hip[1], 1, 0.72), Math.PI * 0.62); p.stL = 0.72;
-    p.hd = -0.14 * e + 0.015 * Math.sin(c.t * 1.7); p.look = -0.5; p.lookY = 0.012; p.turn = -0.1; p.tilt = 0.03; return p;
+    const p = idle(c), e = sm(c.lf / 10), S = spots(c.B), sc = Math.sin(c.f * 0.55);
+    p.aR = la(p.aR, aimHand(armTo(c.B, S.temple[0] + 0.006 * sc, S.temple[1] + 0.007 * sc, 1, 0.86), Math.PI * 1.08), e); p.stR = lerp(1, 0.86, e); p.hR = 'claw';
+    p.aL = aimHand(armTo(c.B, S.hip[0], S.hip[1], 1, 0.76), Math.PI * 0.45); p.stL = 0.76;
+    p.hd = -0.09 * e + 0.012 * Math.sin(c.t * 1.4); p.look = -0.45; p.lookY = 0.008; p.turn = -0.08; p.tilt = 0.02; return p;
   },
-  /** scheme: hunched forward, fingertips together and tapping under the chin, sideways glance (sheet: sly) */
+  /** scheme: slight lean forward, fingertips lightly together near chest, sly sideways glance */
   scheme: (c) => {
-    const p = idle(c), e = sm(c.lf / 8), tap = Math.pow(pos(Math.sin(c.f * 0.5)), 3), y = c.B.shoulderY - 0.02;
-    p.aL = la(p.aL, aimHand(armTo(c.B, 0.012 + 0.006 * tap, y, 1, 0.68), Math.PI * 1.25), e); p.aR = la(p.aR, aimHand(armTo(c.B, 0.012 + 0.006 * tap, y, 1, 0.68), Math.PI * 1.25), e);
-    p.stL = p.stR = lerp(1, 0.68, e); p.hL = p.hR = 'tips';
-    p.lean = 0.1; p.sh = 0.012; p.hd = 0.06; p.look = 0.7; p.turn = 0.2; p.lookY = -0.005;
-    p.lL = [0.07, -0.12, 0, 0.05]; p.lR = [0.07, -0.12, 0, 0.05]; p.y = -0.008; return p;
+    const p = idle(c), e = sm(c.lf / 10), tap = Math.pow(pos(Math.sin(c.f * 0.32)), 3), y = c.B.shoulderY - 0.03;
+    p.aL = la(p.aL, aimHand(armTo(c.B, 0.014 + 0.004 * tap, y, 1, 0.72), Math.PI * 1.18), e); p.aR = la(p.aR, aimHand(armTo(c.B, 0.014 + 0.004 * tap, y, 1, 0.72), Math.PI * 1.18), e);
+    p.stL = p.stR = lerp(1, 0.72, e); p.hL = p.hR = 'tips';
+    p.lean = 0.06; p.sh = 0.008; p.hd = 0.04; p.look = 0.55; p.turn = 0.14; p.lookY = -0.004;
+    p.lL = [0.05, -0.06, 0, 0.02]; p.lR = [0.05, -0.06, 0, 0.02]; p.y = -0.004; return p;
   },
-  /** bored: limp arms, sagging posture, slow sway, sighs (sheet: deadpan, half lids) */
+  /** bored: limp arms, sagging posture, slow sway, sighs */
   bored: (c) => {
-    const p = idle(c), sw = Math.sin((TAU * c.t) / 5.5 + c.s), sigh = Math.pow(pos(Math.sin((TAU * c.t) / 4.2 + c.s)), 6);
-    p.aL = [0.03, 0.02, 0]; p.aR = [0.03, 0.02, 0]; p.stL = p.stR = 1.05;
-    p.tsy = 0.97 + 0.02 * sigh; p.sh = -0.014 + 0.012 * sigh; p.hd = 0.08 * sw; p.tilt = 0.04 * sw; p.x = 0.01 * sw; p.look = 0.3 * sw; p.lookY = -0.01;
-    p.lL = [0.05, 0, 0, 0.05 * pos(sw)]; p.lR = [0.05, 0, 0, 0.05 * pos(-sw)]; return p;
+    const p = idle(c), sw = Math.sin((TAU * c.t) / 6.0 + c.s), sigh = Math.pow(pos(Math.sin((TAU * c.t) / 4.8 + c.s)), 6);
+    p.aL = [0.03, 0.02, 0]; p.aR = [0.03, 0.02, 0]; p.stL = p.stR = 1.03;
+    p.tsy = 0.98 + 0.015 * sigh; p.sh = -0.01 + 0.008 * sigh; p.hd = 0.05 * sw; p.tilt = 0.025 * sw; p.x = 0.006 * sw; p.look = 0.25 * sw; p.lookY = -0.008;
+    p.lL = [0.04, 0, 0, 0.025 * pos(sw)]; p.lR = [0.04, 0, 0, 0.025 * pos(-sw)]; return p;
   },
-  /** finger guns: knees bent in a crouch, both arms forward pointing finger guns, little recoil (sheet: sly crouch) */
+  /** finger guns: restrained playful point */
   fingerGuns: (c) => {
-    const p = idle(c), e = backOut(c.lf / 7), kick = Math.pow(pos(Math.sin(c.f * 0.32 + c.s)), 8);
-    p.aR = la(p.aR, [1.25 + 0.15 * kick, 0.15, -0.15] as Arm, e); p.aL = la(p.aL, [1.05 + 0.15 * kick, 0.3, -0.1] as Arm, e);
-    p.hL = p.hR = 'gun'; p.lean = 0.1; p.hd = 0.08; p.turn = 0.15; p.look = 0.3;
-    if (c.view === 'side') { p.lL = [0.35, -0.6, 0.1, 0]; p.lR = [-0.1, -0.45, 0.1, 0]; }
-    else { p.lL = [0.32, -0.55, 0, 0]; p.lR = [0.32, -0.55, 0, 0]; }
+    const p = idle(c), e = sm(c.lf / 9), kick = Math.pow(pos(Math.sin(c.f * 0.22 + c.s)), 6);
+    p.aR = la(p.aR, [1.05 + 0.08 * kick, 0.22, -0.05] as Arm, e); p.aL = la(p.aL, [0.92 + 0.08 * kick, 0.28, -0.05] as Arm, e);
+    p.hL = p.hR = 'gun'; p.lean = 0.05; p.hd = 0.05; p.turn = 0.10; p.look = 0.25;
+    if (c.view === 'side') { p.lL = [0.16, -0.24, 0.05, 0]; p.lR = [-0.06, -0.18, 0.05, 0]; }
+    else { p.lL = [0.12, -0.18, 0, 0]; p.lR = [0.12, -0.18, 0, 0]; }
     return p;
   },
-  /** sneak: tiptoe walk, crouched, hands up in front (cartoon creep), slow exaggerated steps */
+  /** sneak: cautious low step */
   sneak: (c) => {
-    const pace = c.pace * 0.5, p = walk(c, 1.1, pace), ph = TAU * pace * c.t + c.s * 2;
-    p.lean = 0.16; p.y = -0.01 + 0.012 * pos(Math.cos(2 * ph)); p.lookY = -0.005; p.look = 0.4 * Math.sin(ph * 0.5);
-    if (c.view === 'side') { p.lR = legSide(ph, 0.4, 1.8); p.lL = legSide(ph + Math.PI, 0.4, 1.8); p.aR = [1.1, 1.2, -0.6]; p.aL = [0.9, 1.3, -0.6]; }
-    else { p.aR = [0.6, 1.4, -0.4]; p.aL = [0.6, 1.4, -0.4]; p.lR = legFront(ph, 0.5); p.lL = legFront(ph + Math.PI, 0.5); }
-    p.hL = p.hR = 'claw'; return p;
+    const pace = c.pace * 0.55, p = walk(c, 0.85, pace), ph = TAU * pace * c.t + c.s * 2;
+    p.lean = 0.10; p.y = -0.006 + 0.006 * pos(Math.cos(2 * ph)); p.lookY = -0.004; p.look = 0.3 * Math.sin(ph * 0.5);
+    if (c.view === 'side') { p.lR = legSide(ph, 0.32, 1.1); p.lL = legSide(ph + Math.PI, 0.32, 1.1); p.aR = [0.75, 0.85, -0.15]; p.aL = [0.65, 0.90, -0.15]; }
+    else { p.aR = [0.38, 0.95, -0.1]; p.aL = [0.38, 0.95, -0.1]; p.lR = legFront(ph, 0.22); p.lL = legFront(ph + Math.PI, 0.22); }
+    p.hL = p.hR = 'relax'; return p;
   },
-  /** jump for joy: crouch, leap with legs tucked and arms up, land with squash (loops every 22 frames) */
+  /** jump for joy: gentle celebratory hop */
   jump: (c) => {
-    const p = idle(c), u = ((c.lf + 2) % 22) / 22;
+    const p = idle(c), u = ((c.lf + 2) % 28) / 28;
     const crouch = u < 0.2 ? Math.sin((u / 0.2) * Math.PI) : 0, air = u >= 0.2 && u < 0.8 ? Math.sin(((u - 0.2) / 0.6) * Math.PI) : 0, land = u >= 0.8 ? Math.sin(((u - 0.8) / 0.2) * Math.PI) : 0;
-    p.y = 0.14 * air; p.sq = 1 + 0.12 * air - 0.15 * crouch - 0.12 * land;
-    p.aL = [lerp(0.4, 2.7, air), 0.3, 0]; p.aR = [lerp(0.4, 2.7, air), 0.3, 0]; p.hL = p.hR = 'open';
-    if (c.view === 'side') { p.lL = [0.6 * air, -1.2 * air, 0.2, 0]; p.lR = [0.4 * air, -1.0 * air, 0.2, 0]; }
-    else { p.lL = [0.1 + 0.2 * air, 0, 0, 0.45 * air + 0.2 * crouch]; p.lR = [0.1 + 0.2 * air, 0, 0, 0.45 * air + 0.2 * crouch]; }
-    p.brow = 0.015; return p;
+    p.y = 0.08 * air; p.sq = 1 + 0.06 * air - 0.08 * crouch - 0.06 * land;
+    p.aL = [lerp(0.35, 2.25, air), 0.25, 0]; p.aR = [lerp(0.35, 2.25, air), 0.25, 0]; p.hL = p.hR = 'open';
+    if (c.view === 'side') { p.lL = [0.35 * air, -0.7 * air, 0.1, 0]; p.lR = [0.25 * air, -0.6 * air, 0.1, 0]; }
+    else { p.lL = [0.06 + 0.1 * air, 0, 0, 0.22 * air + 0.1 * crouch]; p.lR = [0.06 + 0.1 * air, 0, 0, 0.22 * air + 0.1 * crouch]; }
+    p.brow = 0.012; return p;
   },
-  /** nervous: hands wring in front of the belly, shoulders up, eyes dart (sheet: male / female standing pose 1) */
+  /** nervous: hands loosely clasped near belly, slight shoulder tension, eyes glance side to side */
   nervous: (c) => {
-    const p = idle(c), e = sm(c.lf / 8), S = spots(c.B), wr = Math.sin(c.f * 0.45 + c.s);
-    p.aL = la(p.aL, aimHand(armTo(c.B, S.belly[0] + 0.01 * wr, S.belly[1], 1, 0.75), Math.PI * 1.35), e); p.aR = la(p.aR, aimHand(armTo(c.B, S.belly[0] - 0.01 * wr, S.belly[1] + 0.01, 1, 0.75), Math.PI * 1.35), e);
-    p.stL = p.stR = lerp(1, 0.75, e); p.hL = p.hR = 'relax';
-    p.sh = 0.01; p.hy = -0.006; p.look = 0.6 * Math.sign(Math.sin(c.f * 0.09 + c.s)); p.hd = 0.03 * Math.sin(c.t * 2.3);
-    p.lL = [0.02, 0, 0, 0.03 * pos(Math.sin(c.f * 0.3))]; p.lR = [0.02, 0, 0, 0]; p.sweat = 1; return p;
+    const p = idle(c), e = sm(c.lf / 10), S = spots(c.B), wr = Math.sin(c.f * 0.28 + c.s);
+    p.aL = la(p.aL, aimHand(armTo(c.B, S.belly[0] + 0.006 * wr, S.belly[1], 1, 0.78), Math.PI * 1.25), e); p.aR = la(p.aR, aimHand(armTo(c.B, S.belly[0] - 0.006 * wr, S.belly[1] + 0.006, 1, 0.78), Math.PI * 1.25), e);
+    p.stL = p.stR = lerp(1, 0.78, e); p.hL = p.hR = 'relax';
+    p.sh = 0.007; p.hy = -0.004; p.look = 0.45 * Math.sin(c.f * 0.07 + c.s); p.hd = 0.02 * Math.sin(c.t * 1.6);
+    p.lL = [0.02, 0, 0, 0.015 * pos(Math.sin(c.f * 0.2))]; p.lR = [0.02, 0, 0, 0]; p.sweat = 1; return p;
   },
-  /** laugh: lean back, one hand on the belly, fast bounce (~4 Hz) */
+  /** laugh: natural chuckle, slight lean back, hand near belly */
   laugh: (c) => {
-    const p = idle(c), e = sm(c.lf / 6), S = spots(c.B), hh = Math.abs(Math.sin(c.t * TAU * 2.1 + c.s));
-    p.aR = la(p.aR, aimHand(armTo(c.B, S.belly[0] + 0.03, S.belly[1] + 0.02, 1, 0.75), Math.PI * 1.4), e); p.stR = lerp(1, 0.75, e); p.hR = 'open';
-    p.aL = la(p.aL, [0.6, 0.9, 0.2] as Arm, e); p.hL = 'open';
-    p.lean = -0.12 * e; p.y = 0.012 * hh; p.sq = 1 + 0.03 * hh; p.tsy = 1 + 0.02 * hh; p.hd = -0.08 + 0.04 * hh; p.lookY = 0.01; return p;
+    const p = idle(c), e = sm(c.lf / 9), S = spots(c.B), hh = Math.abs(Math.sin(c.t * TAU * 1.45 + c.s));
+    p.aR = la(p.aR, aimHand(armTo(c.B, S.belly[0] + 0.03, S.belly[1] + 0.02, 1, 0.78), Math.PI * 1.32), e); p.stR = lerp(1, 0.78, e); p.hR = 'open';
+    p.aL = la(p.aL, [0.42, 0.65, 0.08] as Arm, e); p.hL = 'relax';
+    p.lean = -0.06 * e; p.y = 0.006 * hh; p.sq = 1 + 0.015 * hh; p.tsy = 1 + 0.012 * hh; p.hd = -0.04 + 0.022 * hh; p.lookY = 0.006; return p;
   },
-  /** facepalm: hand slaps the face, head drops into it, slow head shake */
+  /** facepalm: hand comes smoothly to forehead/eyes, subtle head shake */
   facepalm: (c) => {
-    const p = idle(c), e = backOut(c.lf / 7), S = spots(c.B);
-    p.aR = la(p.aR, aimHand(armTo(c.B, S.eyes[0] - 0.02, S.eyes[1] - 0.01, 1, 0.8), Math.PI * 1.0), e); p.stR = lerp(1, 0.8, e); p.hR = 'open';
-    p.hd = 0.1 * e + 0.03 * Math.sin(c.t * 2.2); p.hy = -0.012 * e; p.sh = -0.01; p.lean = 0.05; p.lookY = -0.02; return p;
+    const p = idle(c), e = sm(c.lf / 10), S = spots(c.B);
+    p.aR = la(p.aR, aimHand(armTo(c.B, S.eyes[0] - 0.02, S.eyes[1] - 0.01, 1, 0.82), Math.PI * 1.0), e); p.stR = lerp(1, 0.82, e); p.hR = 'open';
+    p.hd = 0.07 * e + 0.018 * Math.sin(c.t * 1.6); p.hy = -0.008 * e; p.sh = -0.007; p.lean = 0.035; p.lookY = -0.015; return p;
   },
   /** dance: hip sway and alternating arm pumps on a 2 Hz beat */
   dance: (c) => {
@@ -437,14 +448,135 @@ const ACTS: Record<HoseAct, (c: Ctx) => HosePose> = {
     p.y *= 1.35; p.tsy += 0.02; p.lean = c.view === 'side' ? -0.03 : 0; p.hd = 0.06 + 0.05 * Math.sin(ph);
     return p;
   },
+  /** plugWire: deep zero-clipping crouch (p.y = 0, flat soles) — bend down, grab loose plug, lift & push straight into rear outlet, release */
+  plugWire: (c) => {
+    const p = idle(c);
+    // Smooth deep crouch over lf=0..16, hold crouch during grab/plug, slight relax after lf=64
+    const crouchIn = sm(c.lf / 16);
+    const relaxOut = sm((c.lf - 66) / 22);
+    const crouch = crouchIn * (1 - 0.16 * relaxOut);
+    // 3-phase right-hand action:
+    //   Phase 1 (lf=0..18): reach down with open palm to loose cord/plug, close fist at lf=15
+    //   Phase 2 (lf=18..52): lift grabbed plug up to outlet height & press firmly into socket
+    //   Phase 3 (lf=54..92): release plug & pull hand gently back while checking surroundings
+    const liftT = sm((c.lf - 18) / 24);
+    const pushPulse = sm((c.lf - 40) / 10) * (1 - sm((c.lf - 54) / 10));
+    const pullBackT = sm((c.lf - 56) / 18);
+    const glance = Math.sin(c.t * 1.9 + c.s);
+
+    // CRITICAL: p.y = 0 ALWAYS so Math.max(drop(lL), drop(lR)) keeps both shoe soles flush on y=0 with ZERO floor clipping
+    p.y = 0;
+    p.sq = 1;
+    p.lean = (c.view === 'side' ? 0.50 : 0.18) * crouch;
+    p.sh = -0.004 * crouch;
+    p.hd = (c.view === 'side' ? -0.18 : 0.08) * crouch + 0.04 * glance;
+    p.lookY = (-0.022 * (1 - liftT * 0.45)) * crouch;
+    p.look = 0.65 * Math.sin(c.t * 1.55 + c.s);
+
+    if (c.view === 'side') {
+      // Matched-drop flat-sole athletic crouch (dropR === dropL within 1mm -> both shoes flat on y=0, clean knee silhouette!)
+      p.lR = [0.92 * crouch, -1.16 * crouch, 0, 0];
+      p.lL = [0.42 * crouch, -1.26 * crouch, 0, 0];
+
+      // Right arm: reach down toward loose floor plug -> lift smoothly to outlet height -> firm push-in -> pull back
+      const reachSh = lerp(0.62, 1.06, liftT) + 0.11 * pushPulse - 0.34 * pullBackT;
+      const reachEl = lerp(0.06, 0.02, liftT) - 0.06 * pushPulse + 0.30 * pullBackT;
+      p.aR = [reachSh * crouchIn, reachEl * crouchIn, 0];
+
+      // Left arm braces naturally near the bent front knee for balance (never drops near floor)
+      p.aL = [0.62 * crouch, 0.44 * crouch, 0];
+    } else {
+      p.lL = [0.14 * crouch, 0, 0, 0.24 * crouch];
+      p.lR = [0.14 * crouch, 0, 0, 0.24 * crouch];
+      p.aR = [lerp(0.42, 0.68, liftT) * crouchIn, 0.38 * crouchIn, 0];
+      p.aL = [0.22 * crouch, 0.32 * crouch, 0];
+    }
+
+    // Hand closes around the plug right at lf=15 and stays a tight fist until seated at lf=55
+    p.hR = c.lf < 15 ? 'open' : c.lf < 55 ? 'fist' : c.lf < 68 ? 'open' : 'relax';
+    p.hL = 'open';
+    return p;
+  },
+  /** lookout: planted-feet sneaky guard watching left & right with shifty darting eyes (never walks in place) */
+  lookout: (c) => {
+    const p = idle(c), scan = Math.sin(c.t * 1.55 + c.s * 1.7);
+    const S = spots(c.B);
+    p.lean = 0.045;
+    p.sh = 0.008;
+    p.turn = 0.24 * scan;
+    p.look = 0.88 * Math.sin(c.t * 2.1 + c.s);
+    p.hd = -0.04 * scan + 0.015;
+    p.aL = aimHand(armTo(c.B, S.hip[0] * 0.92, S.hip[1] + 0.015, 1, 0.78), Math.PI * 0.46);
+    p.aR = [0.14 + 0.04 * Math.sin(c.t * 1.3 + c.s), 0.22 + 0.08 * Math.sin(c.t * 1.3 + c.s), 0];
+    p.stL = 0.78;
+    p.hL = 'relax';
+    p.hR = 'relax';
+    p.lL = [0.04, 0, 0, 0];
+    p.lR = [0.04, 0, 0, 0];
+    return p;
+  },
+  /** typeCode: standing at workbench/laptop typing briskly with natural restrained wrists, planted flat feet (zero floor clipping) */
+  typeCode: (c) => {
+    const p = idle(c);
+    const tapR = Math.sin(c.t * 11.5 + c.s);
+    const tapL = Math.sin(c.t * 11.5 + c.s + Math.PI * 0.85);
+    const scan = Math.sin(c.t * 1.8 + c.s);
+    p.y = 0;
+    p.sq = 1;
+    p.lean = c.view === 'side' ? 0.14 : 0.05;
+    p.hd = (c.view === 'side' ? -0.14 : 0.05) + 0.025 * scan;
+    p.lookY = -0.014;
+    p.look = 0.28 * scan;
+    if (c.view === 'side') {
+      p.lL = [0.06, -0.06, 0, 0];
+      p.lR = [-0.04, -0.04, 0, 0];
+      p.aR = [0.76 + 0.05 * tapR, 0.78 - 0.10 * tapR, -0.18];
+      p.aL = [0.70 + 0.05 * tapL, 0.84 - 0.10 * tapL, -0.18];
+    } else {
+      p.lL = [0.04, 0, 0, 0];
+      p.lR = [0.04, 0, 0, 0];
+      p.aR = [0.46 + 0.04 * tapR, 0.88 - 0.08 * tapR, -0.12];
+      p.aL = [0.46 + 0.04 * tapL, 0.88 - 0.08 * tapL, -0.12];
+    }
+    p.hR = 'open';
+    p.hL = 'open';
+    return p;
+  },
+  /** tinker: standing beside open ATM service panel adjusting internal wiring/boards with natural hands & flat feet */
+  tinker: (c) => {
+    const p = idle(c);
+    const work = Math.sin(c.t * 5.2 + c.s);
+    const twist = Math.sin(c.t * 8.4 + c.s + 1.1);
+    const glance = Math.sin(c.t * 1.4 + c.s);
+    p.y = 0;
+    p.sq = 1;
+    p.lean = c.view === 'side' ? 0.11 : 0.04;
+    p.hd = (c.view === 'side' ? -0.08 : 0.03) + 0.03 * glance;
+    p.look = 0.35 * glance;
+    if (c.view === 'side') {
+      p.lL = [0.07, -0.07, 0, 0];
+      p.lR = [-0.05, -0.05, 0, 0];
+      p.aR = [1.08 + 0.08 * work, 0.34 + 0.10 * twist, -0.06];
+      p.aL = [0.88 - 0.05 * work, 0.56 + 0.06 * twist, -0.04];
+    } else {
+      p.lL = [0.04, 0, 0, 0];
+      p.lR = [0.04, 0, 0, 0];
+      p.aR = [0.68 + 0.06 * work, 0.62 + 0.08 * twist, -0.04];
+      p.aL = [0.48 - 0.04 * work, 0.72, -0.04];
+    }
+    p.hR = 'fist';
+    p.hL = 'open';
+    return p;
+  },
 };
 
 /** default expression for an act when the story gives none */
 const ACT_EXPR: Partial<Record<HoseAct, HoseExpr>> = {
-  shockFace: 'shock', cry: 'cry', fists: 'rage', scratch: 'confused', scheme: 'sly', bored: 'bored', fingerGuns: 'sly', sneak: 'sly',
+  shockFace: 'shock', cry: 'cry', fists: 'rage', scratch: 'confused', scheme: 'sly', bored: 'bored', fingerGuns: 'sly', sneak: 'suspicious',
   jump: 'laugh', nervous: 'nervous', laugh: 'laugh', facepalm: 'deadpan', dance: 'grin', strut: 'grin', panicJump: 'scared',
   cheer: 'grin', bounce: 'laugh', stomp: 'angry', shout: 'angry', slump: 'sad', tired: 'tired', tiredWalk: 'tired', proud: 'proud',
-  wink: 'wink', eureka: 'surprised', think: 'confused', heavyPush: 'tired', run: 'scared',
+  wink: 'wink', eureka: 'surprised', think: 'confused', heavyPush: 'tired', run: 'scared', plugWire: 'suspicious', lookout: 'suspicious',
+  typeCode: 'sly', tinker: 'suspicious',
 };
 export const resolveHoseAct = (a?: string): HoseAct => { const n = a && !(a in ACTS) ? ACT_ALIAS[a] : a; return (n && n in ACTS ? n : 'idle') as HoseAct; };
 export const HOSE_ACT_NAMES = Object.keys(ACTS) as HoseAct[];
@@ -517,6 +649,15 @@ export function computeHosePose(c: HosePersonP, f: number, view: HView, dir: num
   if (c.talk) { p.vis = viseme(f, s); p.hd += 0.03 * Math.sin(f * 0.37 + s); p.hy += 0.004 * Math.abs(Math.sin(f * 0.5 + s)); p.brow += 0.012 * Math.pow(pos(Math.sin(f * 0.21 + s)), 3); }
   if (c.hold && cam) applyGrip(p, c, B, view, dir, cam, cartK);
   if (c.basket && !c.hold) applyCarry(p, c, B, view);
+  if (c.bag && !c.hold && !c.basket) {
+    // Natural shopping-bag carry: hand grips the rope handle in a fist with arm held slightly away from the hip
+    p.hR = 'fist';
+    if (view === 'side') {
+      p.aR = [p.aR[0] * 0.45 + 0.14, Math.max(p.aR[1], 0.22), 0];
+    } else {
+      p.aR = [Math.max(p.aR[0], 0.20), Math.max(p.aR[1], 0.18), 0];
+    }
+  }
   if (c.sit) {
     if (view === 'side') { p.lL = c.inCar ? [1.45, -1.25, 0, 0] : [-1.45, 1.4, 0, 0]; p.lR = c.inCar ? [1.38, -1.2, 0, 0] : [-1.4, 1.35, 0, 0]; }
     else { p.lL = [0.14, 0, 0, 0.84]; p.lR = [0.14, 0, 0, 0.84]; }
@@ -530,6 +671,12 @@ export function computeHosePose(c: HosePersonP, f: number, view: HView, dir: num
     const a = c.from && (c.k ?? 1) < 1 ? sm(c.k ?? 1) : 1;
     if (g !== null) { p.look = lerp(p.look, g, a); p.turn = lerp(p.turn, 0.55 * g, a); p.hd += -0.13 * g + (c.gaze === 'cam' ? 0.05 * (hash(s) - 0.5) : 0); }
     else { const d0 = hash(s * 1.9) > 0.5 ? 1 : -1; p.turn += 0.22 * d0; p.look += 0.35 * d0; p.hd += -0.05 * d0; }
+  }
+  // Suspicious expression adds subtle shifty side-to-side eye darting even when standing or pushing
+  if (p.expr === 'suspicious' && c.look === undefined && act !== 'lookout') {
+    const shifty = Math.sin(ctx.t * 2.2 + s * 1.3);
+    p.look = cl(p.look + 0.65 * shifty, -1, 1);
+    p.brow -= 0.005;
   }
   if (c.look !== undefined) p.look = c.look;
   if (c.turn !== undefined) p.turn = c.turn;

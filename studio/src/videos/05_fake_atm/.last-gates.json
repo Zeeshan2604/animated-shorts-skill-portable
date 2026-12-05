@@ -1,0 +1,12 @@
+{
+  "status": "fail",
+  "hardCount": 0,
+  "waivedCount": 0,
+  "warningCount": 0,
+  "typecheckErrors": [
+    "src/engine/render/Video.tsx(127,11): error TS2339: Property 'inCar' does not exist on type '{ p: V3; }'."
+  ],
+  "issues": [],
+  "rawOutput": "\n\nGATES: PASS  hard=0  waived=0  warnings=0\n",
+  "checkedAt": "2026-12-05T12:58:33.307Z"
+}

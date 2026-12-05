@@ -377,4 +377,227 @@ test('rickOutlines & shot-aware presets: attaches non-raycasted ink lines to sol
   assert.equal(defaultPresetForTod('workshop', true, false), 'evening_dusk');
 });
 
+test('cameraSolver: continuous dolly push + arc keeps moving across full 8s shot instead of stopping at 3.2s', () => {
+  const takes: ParsedTake[] = [
+    {
+      name: 'long_dolly',
+      why: 'continuous dolly shot',
+      keys: [
+        { time: 0, subject: 'hose_tech1', size: 'FS', az: 12, el: 8, fov: 44, dof: 0, move: 'dolly', push: 1.12, arc: -8 },
+      ],
+    },
+  ];
+  const getPeopleAtFrame = (): ParsedPerson[] => [
+    {
+      who: 'hose_tech1',
+      p: [0, 0, -0.5],
+      act: 'talk',
+      expr: 'happy',
+      look: 0,
+      view: 'front',
+    },
+  ];
+
+  const cMid = solveSmoothedStageCamera({
+    takes,
+    frame: 120, // t = 4.0s (past legacy 3.2s cutoff)
+    fps: 30,
+    shotName: 'long_dolly',
+    shotStartFrame: 0,
+    shotEndFrame: 240, // 8.0s shot
+    getPeopleAtFrame,
+    radiusFrames: 3,
+  });
+  const cLate = solveSmoothedStageCamera({
+    takes,
+    frame: 225, // t = 7.5s
+    fps: 30,
+    shotName: 'long_dolly',
+    shotStartFrame: 0,
+    shotEndFrame: 240,
+    getPeopleAtFrame,
+    radiusFrames: 3,
+  });
+
+  const motionDist = cMid.position.distanceTo(cLate.position);
+  assert.ok(
+    motionDist > 0.15,
+    `Expected continuous dolly motion between 4.0s and 7.5s (> 0.15m), got ${motionDist.toFixed(4)}m`,
+  );
+  // Dolly push > 1 moves camera closer to target over time
+  const dMid = cMid.position.distanceTo(cMid.target);
+  const dLate = cLate.position.distanceTo(cLate.target);
+  assert.ok(dLate < dMid - 0.05, `Expected camera to continue pushing in (${dMid.toFixed(3)} -> ${dLate.toFixed(3)})`);
+});
+
+test('rcMaps PBR material physics: every surface class reacts distinctly to light & reflections', async () => {
+  const { RC_MAT } = await import('./rcMaps');
+  const steel = RC_MAT.brushedSteel;
+  const terrazzo = RC_MAT.terrazzo;
+  const powder = RC_MAT.powderCoat;
+  const wall = RC_MAT.wall;
+  const terracotta = RC_MAT.terracotta;
+  const soil = RC_MAT.soil;
+
+  assert.ok((steel.envMapIntensity ?? 0) > (terrazzo.envMapIntensity ?? 0), 'brushedSteel must reflect stronger than terrazzo');
+  assert.ok((terrazzo.envMapIntensity ?? 0) > (powder.envMapIntensity ?? 0), 'terrazzo must reflect stronger than powderCoat');
+  assert.ok((powder.envMapIntensity ?? 0) > (wall.envMapIntensity ?? 0), 'powderCoat must reflect stronger than matte wall');
+  assert.ok((wall.envMapIntensity ?? 0) > (soil.envMapIntensity ?? 0), 'matte wall must reflect stronger than dark soil');
+
+  assert.ok((steel.metalness ?? 0) >= 0.9 && (steel.anisotropy ?? 0) >= 0.7, 'brushedSteel needs anisotropic metalness');
+  assert.ok((terrazzo.clearcoat ?? 0) >= 0.75, 'terrazzo needs glossy sealed clearcoat');
+  assert.ok((terracotta.metalness ?? 1) === 0 && (soil.metalness ?? 1) === 0, 'terracotta and soil must be non-metallic');
+});
+
+test('05_fake_atm Scene 1: ATM rolls onto crimson red carpet center, casters spin, cord plugs into rear outlet, and camera varies angles', async () => {
+  const fs = await import('node:fs');
+  const { parseTimelineSource, parseTakesSource } = await import('../utils/studioParser');
+  const {
+    ATM_END_X,
+    ATM_START_X,
+    CARPET_TOP_Y,
+    OUTLET_POS,
+    SCENE1_PLUG_LOCK_FRAME,
+    SCENE1_ROLL_END_FRAME,
+    computeScene1AtmState,
+  } = await import('./scene1Choreo');
+
+  const s0 = computeScene1AtmState(0);
+  const sMid = computeScene1AtmState(54);
+  const sArrived = computeScene1AtmState(SCENE1_ROLL_END_FRAME);
+  const sPlugged = computeScene1AtmState(SCENE1_PLUG_LOCK_FRAME);
+
+  assert.equal(s0.atmX, ATM_START_X);
+  assert.equal(s0.atmY, 0);
+  assert.equal(s0.isPlugged, false);
+  assert.ok(sMid.atmX > ATM_START_X + 1.0 && sMid.atmX < ATM_END_X - 1.0);
+  assert.ok(Math.abs(sMid.casterSpinRad) > 10, 'Caster wheels must spin proportionally while ATM rolls');
+
+  assert.equal(sArrived.atmX, ATM_END_X);
+  assert.equal(sArrived.atmY, CARPET_TOP_Y, 'ATM casters must rest cleanly atop the crimson red carpet once centered');
+  assert.equal(sArrived.casterSpinRad, sPlugged.casterSpinRad, 'Caster spin must lock once ATM stops on carpet');
+
+  assert.equal(sPlugged.isPlugged, true);
+  assert.deepEqual(sPlugged.plugPos, OUTLET_POS, 'Black ATM cord plug must lock squarely into the rear mall outlet');
+
+  // Verify live hand-world-pos lock during mid-grab (f=178): plug travels 100% inside hose_tech2's gripping fist
+  const fakeHand: [number, number, number] = [0.72, 0.28, -2.18];
+  const sGrab = computeScene1AtmState(178, fakeHand);
+  assert.equal(sGrab.isGrabbed, true);
+  assert.equal(sGrab.isPlugged, false);
+  assert.deepEqual(sGrab.plugPos, fakeHand, 'Plug must stay locked inside hose_tech2 fist during lift');
+
+  // Verify plugWire pose NEVER drops feet below y=0 (zero floor clipping) and keeps both soles flat & matched
+  const { computeHosePose } = await import('../../studio/src/engine/chars_hose/acts');
+  const { sb, drop } = await import('../../studio/src/engine/chars_hose/body');
+  const { hoseLook } = await import('../../studio/src/engine/chars_hose/cast');
+  const tech2Build = sb(hoseLook('hose_tech2'));
+  for (let lf = 0; lf <= 90; lf += 5) {
+    const pose = computeHosePose(
+      { who: 'hose_tech2', p: [1.04, 0, -2.55], act: 'plugWire', expr: 'suspicious', view: 'side', dir: -1, lf },
+      148 + lf,
+      'side',
+      -1,
+    );
+    assert.ok(pose.y >= 0, `plugWire must never use negative p.y (causes floor clipping), got ${pose.y} at lf=${lf}`);
+    assert.equal(pose.lL[2], 0, `plugWire left foot must stay flat on floor at lf=${lf}`);
+    assert.equal(pose.lR[2], 0, `plugWire right foot must stay flat on floor at lf=${lf}`);
+    const dL = drop(tech2Build, pose.lL);
+    const dR = drop(tech2Build, pose.lR);
+    assert.ok(
+      Math.abs(dL - dR) < 0.015,
+      `Both soles must stay flush on floor during crouch (|dL-dR| < 0.015 H), got ${Math.abs(dL - dR).toFixed(4)} at lf=${lf}`,
+    );
+  }
+  // Verify 3-phase hand grip: open while reaching down -> fist while holding/plugging -> open/relax on release
+  const pReach = computeHosePose({ who: 'hose_tech2', p: [1.04, 0, -2.55], act: 'plugWire', view: 'side', dir: -1, lf: 8 }, 156, 'side', -1);
+  const pHold = computeHosePose({ who: 'hose_tech2', p: [1.04, 0, -2.55], act: 'plugWire', view: 'side', dir: -1, lf: 30 }, 178, 'side', -1);
+  const pRelease = computeHosePose({ who: 'hose_tech2', p: [1.04, 0, -2.55], act: 'plugWire', view: 'side', dir: -1, lf: 75 }, 223, 'side', -1);
+  assert.equal(pReach.hR, 'open');
+  assert.equal(pHold.hR, 'fist');
+  assert.equal(pRelease.hR, 'relax');
+
+  const tl = parseTimelineSource(fs.readFileSync('studio/src/videos/05_fake_atm/timeline.ts', 'utf8'));
+  const takes = parseTakesSource(fs.readFileSync('studio/src/videos/05_fake_atm/takes.ts', 'utf8'), tl);
+  assert.equal(takes.length, 6, 'Expected 6 shots across Scenes 1–3');
+  const s1Keys = takes[0].keys;
+  assert.ok(s1Keys.length >= 3, `Expected >= 3 camera beats in Scene 1, got ${s1Keys.length}`);
+  const uniqueSizes = new Set(s1Keys.map((k) => k.size));
+  assert.ok(uniqueSizes.size >= 2, `Expected >= 2 shot sizes (WS/FS), got ${[...uniqueSizes].join(',')}`);
+  const maxAzSpan = Math.max(...s1Keys.map((k) => k.az)) - Math.min(...s1Keys.map((k) => k.az));
+  assert.ok(maxAzSpan >= 20, `Expected >= 20 deg azimuth sweep across Scene 1 beats, got ${maxAzSpan}`);
+
+  // Verify Scenes 2 & 3 shots have zero overlap, zero talk, and genuine movement for walking actors
+  const { parseStageSource } = await import('../utils/studioParser');
+  const stageSrc = fs.readFileSync('studio/src/videos/05_fake_atm/stage.ts', 'utf8');
+  const shotFrames: Record<string, number[]> = {
+    garage_reprogram: [0, 45, 90, 130],
+    manager_entrance: [0, 45, 90, 130],
+    no_bank_link: [0, 30, 60, 88],
+    starter_cash: [0, 35, 80, 118],
+    card_line: [0, 45, 90, 135, 190, 260],
+  };
+  for (const [shotName, frames] of Object.entries(shotFrames)) {
+    const take = takes.find((t) => t.name === shotName);
+    assert.ok(take, `Missing take for ${shotName}`);
+    assert.ok(take!.keys.length >= 1, `Expected >= 1 dolly beat for ${shotName}`);
+    for (const lf of frames) {
+      const staged = parseStageSource(stageSrc, shotName, lf);
+      assert.ok(staged.people.length >= 3, `Expected >= 3 characters in ${shotName} at lf=${lf}`);
+      for (let i = 0; i < staged.people.length; i++) {
+        assert.notEqual(staged.people[i].talk, true, `Mouth must stay closed during VO in ${shotName}`);
+        for (let j = i + 1; j < staged.people.length; j++) {
+          const a = staged.people[i];
+          const b = staged.people[j];
+          const d = Math.hypot(a.p[0] - b.p[0], a.p[2] - b.p[2]);
+          assert.ok(
+            d >= 0.72,
+            `Overlap in ${shotName} lf=${lf}: ${a.who} vs ${b.who} dist=${d.toFixed(2)}m (< 0.72m)`,
+          );
+        }
+      }
+    }
+  }
+
+  // Verify Scene 3 deterministic ATM prop animations (bank cable, starter cash, debit card, decline screen, receipt spit)
+  const { computeScene3AtmProps } = await import('./scene1Choreo');
+  const s3Bank = computeScene3AtmProps('no_bank_link', 24);
+  assert.equal(s3Bank.showBankLinkAlert, true);
+  assert.equal(s3Bank.showStarterCash, false);
+  assert.equal(s3Bank.showReceiptSlip, false);
+
+  const s3CashStart = computeScene3AtmProps('starter_cash', 10);
+  const s3CashMid = computeScene3AtmProps('starter_cash', 55);
+  const s3CashEnd = computeScene3AtmProps('starter_cash', 100);
+  assert.equal(s3CashStart.showStarterCash, true);
+  assert.equal(s3CashStart.starterCashSlideT, 0);
+  assert.ok(s3CashMid.starterCashSlideT > 0.4 && s3CashMid.starterCashSlideT < 0.9);
+  assert.equal(s3CashEnd.showStarterCash, false);
+
+  const s3CardIn = computeScene3AtmProps('card_line', 36);
+  const s3Decline = computeScene3AtmProps('card_line', 220);
+  assert.equal(s3CardIn.showDebitCard, true);
+  assert.equal(s3CardIn.debitCardInsertT, 1);
+  assert.equal(s3Decline.showDeclineScreen, true);
+  assert.equal(s3Decline.showReceiptSlip, true);
+  assert.equal(s3Decline.receiptFeedT, 1);
+
+  for (const act of ['typeCode', 'tinker'] as const) {
+    for (let lf = 0; lf <= 90; lf += 15) {
+      const pose = computeHosePose(
+        { who: 'hose_tech2', p: [42.45, 0, -1.08], act, expr: 'sly', view: 'side', dir: 1, lf },
+        240 + lf,
+        'side',
+        1,
+      );
+      assert.ok(pose.y >= 0, `${act} must never drop below floor, got ${pose.y}`);
+      assert.equal(pose.lL[2], 0, `${act} left sole must stay flat`);
+      assert.equal(pose.lR[2], 0, `${act} right sole must stay flat`);
+    }
+  }
+});
+
+
+
+
 

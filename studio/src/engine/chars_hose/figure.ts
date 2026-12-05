@@ -8,7 +8,7 @@ import {sb, fk, hoseViewOf, type SB, type HView, type V2, type Joints} from './b
 import {computeHosePose, type HosePose} from './acts';
 import {HOSE_EXPR, PEAK_MOUTH, type ExtraK, type EyeK, type MouthK} from './expr';
 import {hoseLook, isHose, type HoseWho} from './cast';
-import {headTex, eyesTex, lidsTex, browsTex, noseTex, mouthTex, glassesTex, extraTex, torsoTex, neckTex, handTex, shoeTex, eyeSpecs, PUPIL_KINDS, type HTex} from './paint';
+import {headTex, eyesTex, lidsTex, browsTex, noseTex, mouthTex, glassesTex, extraTex, torsoTex, neckTex, handTex, shoeTex, shoppingBagTex, eyeSpecs, PUPIL_KINDS, type HTex} from './paint';
 import type {HosePersonP} from './types';
 import {basketTex, brassLanternTex, pocketWatchTex, steamCloudTex, CART_K, type PartTex} from '../chars/charparts';
 
@@ -107,7 +107,8 @@ export class HoseFigure {
   private head: Card; private eyes: Card; private lids: Card; private brows: Card; private nose: Card; private mouth: Card; private glasses: Card;
   private pupils: THREE.Mesh[] = [];
   private extras: Card[] = [];
-  private props: {basket: Card; lantern: Card; watch: Card; steam: Card[]};
+  private props: {basket: Card; bag: Card; lantern: Card; watch: Card; steam: Card[]};
+  private rightPalmMarker = new THREE.Object3D();
   private who = '';
   constructor() {
     const inkM = colMat(PAL.ink, 'ink');
@@ -118,13 +119,14 @@ export class HoseFigure {
     this.torso = new Card(this.body);
     this.armL = new Noodle(this.body, inkM, false); this.armR = new Noodle(this.body, inkM, false);
     this.handL = new Card(this.body); this.handR = new Card(this.body);
+    this.body.add(this.rightPalmMarker);
     this.body.add(this.headG); this.headG.add(this.faceG);
     this.head = new Card(this.headG); this.neck = new Card(this.body);
     this.eyes = new Card(this.faceG);
     for (let i = 0; i < 2; i++) { const m = new THREE.Mesh(disc, inkM); m.layers.set(NOINK); m.userData.sharedAsset = true; m.frustumCulled = false; this.faceG.add(m); this.pupils.push(m); }
     this.lids = new Card(this.faceG); this.brows = new Card(this.faceG); this.nose = new Card(this.faceG); this.mouth = new Card(this.faceG); this.glasses = new Card(this.faceG);
     for (let i = 0; i < 4; i++) this.extras.push(new Card(this.faceG));
-    this.props = {basket: new Card(this.body), lantern: new Card(this.body), watch: new Card(this.body), steam: [0, 1, 2, 3].map(() => new Card(this.headG))};
+    this.props = {basket: new Card(this.body), bag: new Card(this.body), lantern: new Card(this.body), watch: new Card(this.body), steam: [0, 1, 2, 3].map(() => new Card(this.headG))};
     this.group.userData.hose = true;
   }
 
@@ -206,8 +208,26 @@ export class HoseFigure {
       card.set(extraTex(B, k, v), 0, 0, 0.003 + i * 0.0002);
     });
     const inv = 1 / B.Hm, side = view === 'side';
-    const wrR = J.armR.wr, wrL = J.armL.wr;
+    const wrR = J.armR.wr, wrL = J.armL.wr, tipR = J.armR.tip;
+    // Track exact world-space center of the right palm/fist so hero props (e.g. ATM power plug) lock cleanly inside the hand
+    this.rightPalmMarker.position.set(
+      wrR[0] + (tipR[0] - wrR[0]) * 0.62,
+      wrR[1] + (tipR[1] - wrR[1]) * 0.62,
+      ZL[view].aR + 0.001,
+    );
+    this.rightPalmMarker.userData.hoseRightPalmWho = c.who;
     this.props.basket.set(c.basket ? basketTex() : null, wrR[0], wrR[1], ZL[view].aR - 0.0008, p.swing, inv, inv);
+    const bagColor = typeof c.bag === 'string' ? c.bag : c.bag ? '#d94f5c' : null;
+    const bagSwing = p.swing + 0.14 * Math.sin(f * 0.18 + (c.p[0] * 1.3));
+    this.props.bag.set(
+      bagColor ? shoppingBagTex(B, bagColor) : null,
+      tipR[0],
+      tipR[1] + 0.015,
+      ZL[view].aR - 0.0012,
+      bagSwing,
+      1,
+      1,
+    );
     this.props.lantern.set(c.lantern ? brassLanternTex() : null, wrR[0] + 0.007, wrR[1] - 0.004, ZL[view].aR + 0.003, p.swing, inv, inv);
     this.props.watch.set(c.watch ? pocketWatchTex() : null, wrL[0], wrL[1] - 0.004, ZL[view].aL + 0.003, p.swing * 0.5, inv, inv, side);
     const rx = B.headW / 2;

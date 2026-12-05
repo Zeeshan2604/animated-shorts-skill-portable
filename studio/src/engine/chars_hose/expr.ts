@@ -39,6 +39,7 @@ export const HOSE_EXPR: Record<HoseExpr, ExprDef> = {
   tired: {e: 'tired', b: 'worried', m: 'flat', x: ['sweat']},
   disgust: {e: 'squint', b: 'angry', m: 'tongue', x: ['stink']},
   love: {e: 'heart', b: 'raised', m: 'smile', x: ['blush']},
+  suspicious: {e: 'half', b: 'sly', m: 'flat'},
 };
 export const resolveHoseExpr = (e?: string): HoseExpr => !e ? 'neutral' : e in HOSE_EXPR ? e as HoseExpr : (EXPR_ALIAS[e] as HoseExpr) ?? 'neutral';
 

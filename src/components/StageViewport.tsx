@@ -62,6 +62,7 @@ import {
   type RcMapKind,
   type SkyEnvMode,
 } from '../three/rcMaps';
+import { updateMallAtmScene1 } from '../three/mallAtmKit';
 
 export type ViewportViewMode = 'shot' | 'overview';
 export type GizmoMode = 'translate' | 'rotate' | 'scale';
@@ -607,7 +608,13 @@ export const StageViewport: React.FC<StageViewportProps> = ({
     >
   >(new Map());
 
+  const prevShotForBlendRef = useRef<string>(shot.name);
+
   useEffect(() => {
+    if (prevShotForBlendRef.current !== shot.name) {
+      actionBlendRef.current.clear();
+      prevShotForBlendRef.current = shot.name;
+    }
     const now = performance.now();
     let anyActive = false;
     const DURATION_MS = (8 / Math.max(1, timeline.fps)) * 1000;
@@ -671,6 +678,7 @@ export const StageViewport: React.FC<StageViewportProps> = ({
     viewMode,
     isFreeOrbit,
     shotName: shot.name,
+    localFrame: shot.localFrame,
     gizmoMode,
     snapEnabled,
     gridMoveSnap,
@@ -695,6 +703,7 @@ export const StageViewport: React.FC<StageViewportProps> = ({
     viewMode,
     isFreeOrbit,
     shotName: shot.name,
+    localFrame: shot.localFrame,
     gizmoMode,
     snapEnabled,
     gridMoveSnap,
@@ -1097,7 +1106,10 @@ export const StageViewport: React.FC<StageViewportProps> = ({
       const isInterior =
         s.shotName.includes('parlor') ||
         s.shotName.includes('prize') ||
-        s.shotName.includes('counter');
+        s.shotName.includes('counter') ||
+        s.shotName.includes('mall') ||
+        s.shotName.includes('court') ||
+        s.kits.includes('mall_atm');
       const desiredSky: SkyEnvMode =
         L.presetId === 'night_dark' || L.presetId === 'evening_dusk'
           ? 'night'
@@ -1167,8 +1179,13 @@ export const StageViewport: React.FC<StageViewportProps> = ({
       keyLight.target.updateMatrixWorld();
 
       rimLight.color.set(L.skyColor);
-      rimLight.intensity = Math.max(0.2, L.hemiIntensity * 0.42);
-      renderer.toneMappingExposure = 1.02;
+      rimLight.intensity = Math.max(0.22, L.hemiIntensity * 0.40);
+      renderer.toneMappingExposure =
+        isInterior && s.kits.includes('mall_atm')
+          ? s.shotName === 'garage_reprogram'
+            ? 0.94
+            : 1.01
+          : 1.04;
 
       // Practical PointLights from Lighting Config
       const practicals = L.practicals ?? [];
@@ -1228,6 +1245,8 @@ export const StageViewport: React.FC<StageViewportProps> = ({
         isDraggingGizmo ? transformControls.object ?? null : null,
         requestRender,
       );
+
+      // (Scene 1 ATM & power cord update runs right after characters are built below so the plug locks to hose_tech2's live hand position)
 
       // Toggle outdoor wet-pavement Reflector off during indoor shots so interior rooms pay zero reflection pass cost
       envGroup.traverse((obj) => {
@@ -1310,6 +1329,25 @@ export const StageViewport: React.FC<StageViewportProps> = ({
         }
         charG.userData.billboardRoot = true;
         dynamicGroup.add(charG);
+      }
+
+      if (s.kits.includes('mall_atm')) {
+        dynamicGroup.updateMatrixWorld(true);
+        let tech2HandWorldPos: [number, number, number] | null = null;
+        const tmpHand = new THREE.Vector3();
+        dynamicGroup.traverse((obj) => {
+          if (!tech2HandWorldPos && obj.userData?.hoseRightPalmWho === 'hose_tech2') {
+            obj.getWorldPosition(tmpHand);
+            tech2HandWorldPos = [tmpHand.x, tmpHand.y, tmpHand.z];
+          }
+        });
+        updateMallAtmScene1(
+          envGroup,
+          s.localFrame,
+          s.shotName,
+          Boolean(s.sceneEdits.objects['prop:fake_atm_wheels']?.transform),
+          tech2HandWorldPos,
+        );
       }
 
       rebuildEditableIndex();
@@ -1704,7 +1742,7 @@ export const StageViewport: React.FC<StageViewportProps> = ({
             />
           )}
 
-          {/* Bold Outlined Rick's Clips Captions with active-word pop */}
+          {/* Bold Outlined Rick's Clips Captions (constant uniform size on active yellow highlight) */}
           {showCaptions && caption && (
             <div
               className="pointer-events-none absolute right-0 left-0 z-10 px-4 text-center"
@@ -1728,12 +1766,9 @@ export const StageViewport: React.FC<StageViewportProps> = ({
                   return (
                     <span
                       key={`${word}-${idx}`}
-                      className="inline-block transition-transform duration-100"
-                      style={
-                        isActive
-                          ? { transform: 'scale(1.12)', color: '#fde047' }
-                          : undefined
-                      }
+                      className="inline-block"
+                      data-active={isActive ? 'true' : 'false'}
+                      style={isActive ? { color: '#fde047' } : undefined}
                     >
                       {word}
                     </span>

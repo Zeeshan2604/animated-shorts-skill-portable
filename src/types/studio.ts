@@ -72,6 +72,8 @@ export interface ParsedPerson {
   ry?: number;
   sit?: boolean;
   basket?: boolean;
+  bag?: string | boolean;
+  bg?: boolean;
   gloves?: boolean;
   watch?: boolean;
   talk?: boolean;
@@ -85,6 +87,7 @@ export interface ParsedPerson {
   flush?: number;
   lantern?: boolean;
   colorOverride?: string;
+  lf?: number;
 }
 
 export interface SceneTransform {
@@ -301,6 +304,7 @@ export interface ParsedTakeKey {
   fov: number;
   dof: number;
   push?: number;
+  arc?: number;
   move?: string;
 }
 
