@@ -1,4 +1,4 @@
-﻿// WORLD ENGINE demo set: pachinko-hall prize counter (reference: "The Window That Breaks Japan's Gambling Law", ~0:18-0:26).
+// WORLD ENGINE demo set: pachinko-hall prize counter (reference: "The Window That Breaks Japan's Gambling Law", ~0:18-0:26).
 // The whole room is data: shell + openings + props + practicals + light preset (engine/world, references/09_WORLD_ENGINE.md).
 import React from 'react';
 import * as THREE from 'three';
